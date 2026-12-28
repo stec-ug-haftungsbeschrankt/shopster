@@ -54,9 +54,12 @@ pub mod orders;
 pub mod secrets;
 pub mod payment_attempts;
 pub mod settings;
+mod tls;
 pub mod warehouse;
 pub use orders::OrderStatus;
 pub use orders::PaymentStatus;
+/// Re-exported for [`DatabaseSelector::with_tls_config`].
+pub use rustls;
 
 #[doc(hidden)]
 pub use postgresql::dborder::DbOrderStatus;
@@ -66,7 +69,6 @@ pub use postgresql::dborder::DbPaymentStatus;
 use diesel::PgConnection;
 use diesel::prelude::*;
 use diesel_async::AsyncPgConnection;
-use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use diesel_async::pooled_connection::bb8::Pool;
 use diesel_migrations::EmbeddedMigrations;
 
@@ -114,6 +116,7 @@ pub struct DatabaseSelector {
     tenants: Tenet,
     database_cache: Mutex<HashMap<Uuid, PoolCell>>,
     secret_key: Option<SecretKey>,
+    tls_config: Option<rustls::ClientConfig>,
 }
 
 impl DatabaseSelector {
@@ -123,6 +126,7 @@ impl DatabaseSelector {
             tenants: tenet,
             database_cache: Mutex::new(HashMap::new()),
             secret_key: None,
+            tls_config: None,
         }
     }
 
@@ -130,6 +134,17 @@ impl DatabaseSelector {
     /// `Settings::get_secret` / `set_secret` return an error instead of storing plaintext.
     pub fn with_secret_key(mut self, key: SecretKey) -> Self {
         self.secret_key = Some(key);
+        self
+    }
+
+    /// Replaces the TLS configuration of the pooled connections, e.g. to trust a private
+    /// CA or to present a client certificate.
+    ///
+    /// By default the server certificate and host name are verified against the operating
+    /// system's trust store plus `sslrootcert` from the connection string. Migrations and
+    /// `CREATE DATABASE` use libpq and are configured through the connection string only.
+    pub fn with_tls_config(mut self, config: rustls::ClientConfig) -> Self {
+        self.tls_config = Some(config);
         self
     }
 
@@ -147,7 +162,7 @@ impl DatabaseSelector {
                 .map_err(|e| ShopsterError::DatabaseMigrationError(e.to_string()))?;
         }
 
-        let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&connection_string);
+        let manager = tls::connection_manager(&connection_string, self.tls_config.as_ref())?;
         let pool = Pool::builder()
             .build(manager)
             .await
@@ -212,7 +227,7 @@ impl DatabaseSelector {
                 info!("Shopster Database migrations successfully executed.");
             }
 
-            let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&connection_string);
+            let manager = tls::connection_manager(&connection_string, self.tls_config.as_ref())?;
             Pool::builder()
                 .build(manager)
                 .await

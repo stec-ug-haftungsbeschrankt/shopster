@@ -178,6 +178,20 @@ pub struct DbOrder {
     pub contact_name: Option<String>,
 }
 
+/// The columns [`crate::orders::Orders::update`] may change. Payment and discount fields
+/// and `created_at` are deliberately absent, so a stale `Order` cannot overwrite them.
+#[derive(Debug, AsChangeset)]
+#[diesel(table_name = orders)]
+pub struct DbOrderChangeset {
+    pub customer_id: Option<Uuid>,
+    pub status: DbOrderStatus,
+    pub delivery_address: String,
+    pub billing_address: String,
+    pub updated_at: Option<NaiveDateTime>,
+    pub contact_email: Option<String>,
+    pub contact_name: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Insertable)]
 #[diesel(table_name = orders)]
 pub struct InsertableDbOrder {
@@ -438,22 +452,31 @@ impl DbOrder {
         Ok(db_order)
     }
 
-    pub async fn update(tenant: &TenantDb, id: i64, order: DbOrder) -> Result<Self, ShopsterError> {
+    /// Reads an order and locks its row until the surrounding transaction ends.
+    pub async fn lock_conn(conn: &mut AsyncPgConnection, id: i64) -> Result<Self, ShopsterError> {
+        let order = orders::table
+            .filter(orders::id.eq(id))
+            .for_update()
+            .first(conn).await?;
+        Ok(order)
+    }
+
+    pub async fn update_conn(conn: &mut AsyncPgConnection, id: i64, changes: DbOrderChangeset) -> Result<Self, ShopsterError> {
+        let db_order = diesel::update(orders::table)
+            .filter(orders::id.eq(id))
+            .set(changes)
+            .get_result(conn).await?;
+        Ok(db_order)
+    }
+
+    pub async fn update_payment_reference(tenant: &TenantDb, id: i64, payment_reference: Option<&str>) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
         let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let db_order = diesel::update(orders::table)
             .filter(orders::id.eq(id))
-            .set(order)
+            .set(orders::payment_reference.eq(payment_reference))
             .get_result(&mut conn).await?;
-        Ok(db_order)
-    }
-
-    pub async fn update_conn(conn: &mut AsyncPgConnection, id: i64, order: DbOrder) -> Result<Self, ShopsterError> {
-        let db_order = diesel::update(orders::table)
-            .filter(orders::id.eq(id))
-            .set(order)
-            .get_result(conn).await?;
         Ok(db_order)
     }
 
@@ -468,15 +491,9 @@ impl DbOrder {
         Ok(db_order)
     }
 
-    pub async fn delete(tenant: &TenantDb, id: i64) -> Result<usize, ShopsterError> {
-        let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-
-        let res = diesel::delete(
-                orders::table
-                    .filter(orders::id.eq(id))
-            )
-            .execute(&mut conn).await?;
+    pub async fn delete_conn(conn: &mut AsyncPgConnection, id: i64) -> Result<usize, ShopsterError> {
+        let res = diesel::delete(orders::table.filter(orders::id.eq(id)))
+            .execute(conn).await?;
         Ok(res)
     }
 }

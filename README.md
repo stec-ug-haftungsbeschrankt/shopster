@@ -231,7 +231,7 @@ Add Shopster to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-stec_shopster = "0.2.19"
+stec_shopster = "0.8"
 ```
 
 ## Configuration
@@ -272,6 +272,30 @@ RUST_LOG=info
   schema. Database names must consist of letters, digits, `_` and `-` (max. 63 characters).
   Connection strings are redacted in logs.
 - Never commit `.env`; copy `.env.example` instead.
+
+### TLS
+
+Pooled connections verify the server certificate and host name whenever TLS is used, against
+the system trust store plus `sslrootcert=<pem file>` from the connection string:
+
+```
+postgres://user:password@db.example.com/shop?sslmode=verify-full&sslrootcert=/etc/shopster/ca.pem
+```
+
+`sslmode=disable` turns TLS off; the default `prefer` uses it if the server offers it, so use
+`require` or `verify-full` outside of local development. Migrations and `CREATE DATABASE` use
+libpq and follow libpq's own rules for `sslmode`. For other trust anchors or client
+certificates pass a `rustls::ClientConfig` to `DatabaseSelector::with_tls_config`.
+
+## Orders and stock
+
+- Inserting an order reserves stock and fails with `InsufficientStock` if not enough units are
+  unreserved. Every sellable product needs a warehouse entry.
+- `ReadyToShip -> Shipping` books the goods out (`in_stock` and `reserved` go down).
+  Cancelling before that releases the reservation; returns after shipping are booked
+  explicitly in the warehouse.
+- `Orders::update` never writes payment or discount fields. Use `update_payment_status` and
+  `set_payment_reference`.
 
 ## Database Setup
 

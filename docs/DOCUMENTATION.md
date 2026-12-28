@@ -198,6 +198,7 @@ The `error.rs` module documents all possible errors:
 - `InvalidOperationError` - Invalid state or parameters
 - `AuthenticationError` - Authentication failure
 - `DatabaseMigrationError` - A tenant database migration failed (tenant initialisation is retried on next access)
+- `InsufficientStock` - Not enough stock to reserve or ship a product
 - `NotInitialized` - Reserved; no longer returned since the global selector was removed (0.7.0)
 
 ## Architecture Diagrams
