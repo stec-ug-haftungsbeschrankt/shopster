@@ -62,6 +62,15 @@ pub enum ShopsterError {
     #[error("Internal Error: {0}")]
     InternalError(String),
 
+    /// Not enough unreserved stock to reserve or ship a product.
+    #[error("Insufficient stock for product {product_id}: {available} available")]
+    InsufficientStock {
+        /// The product that is short.
+        product_id: i64,
+        /// Units that can still be reserved (or, when shipping, are physically in stock).
+        available: i64,
+    },
+
     /// A unique constraint would be violated by the requested operation.
     #[error("Conflict: {0}")]
     ConflictError(String),

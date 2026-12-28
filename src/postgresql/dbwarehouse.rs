@@ -123,53 +123,74 @@ impl DbWarehouse {
         Self::apply_reserved_delta_conn(&mut conn, product_id, delta).await
     }
 
+    /// Adjusts `reserved` by `delta`. A positive delta only succeeds if that many units are
+    /// still unreserved (`in_stock - reserved >= delta`); a product without a warehouse row
+    /// has no stock. Check and update happen in one statement, so concurrent callers
+    /// cannot oversell.
     pub async fn apply_reserved_delta_conn(conn: &mut AsyncPgConnection, product_id: i64, delta: i64) -> Result<Self, ShopsterError> {
-        // Atomic UPDATE using SQL arithmetic — avoids the read-modify-write race condition
-        // where two concurrent callers both read the same value and one update is lost.
-        // The WHERE reserved + delta >= 0 guard is evaluated atomically with the SET.
-        let result = diesel::update(warehouse::table)
+        let changes = (
+            warehouse::reserved.eq(warehouse::reserved + delta),
+            warehouse::updated_at.eq(Some(Utc::now().naive_utc())),
+        );
+        let row = diesel::update(warehouse::table)
             .filter(warehouse::product_id.eq(product_id))
-            .filter((warehouse::reserved + delta).ge(0i64))
-            .set((
-                warehouse::reserved.eq(warehouse::reserved + delta),
-                warehouse::updated_at.eq(Some(Utc::now().naive_utc())),
-            ))
-            .get_result::<DbWarehouse>(conn).await;
+            .filter((warehouse::reserved + delta).ge(0i64));
+
+        // Releasing must keep working even if a row is already oversold.
+        let result = if delta > 0 {
+            row.filter((warehouse::in_stock - warehouse::reserved).ge(delta))
+                .set(changes)
+                .get_result::<DbWarehouse>(conn).await
+        } else {
+            row.set(changes).get_result::<DbWarehouse>(conn).await
+        };
 
         match result {
             Ok(updated) => Ok(updated),
-            Err(diesel::result::Error::NotFound) => {
-                let exists: bool = diesel::select(diesel::dsl::exists(
-                    warehouse::table.filter(warehouse::product_id.eq(product_id)),
-                ))
-                .get_result(conn).await?;
-
-                if exists {
-                    return Err(ShopsterError::InvalidOperationError(
-                        "Reserved stock cannot be negative".to_string(),
-                    ));
-                }
-
-                if delta < 0 {
-                    return Err(ShopsterError::InvalidOperationError(
-                        "Reserved stock cannot be negative".to_string(),
-                    ));
-                }
-
-                let now = Utc::now().naive_utc();
-                let insertable = InsertableDbWarehouse {
-                    product_id,
-                    in_stock: 0,
-                    reserved: delta,
-                    created_at: now,
-                    updated_at: Some(now),
-                    low_stock_threshold: None,
-                };
-                Ok(diesel::insert_into(warehouse::table)
-                    .values(insertable)
-                    .get_result(conn).await?)
+            Err(diesel::result::Error::NotFound) if delta > 0 => {
+                let available = Self::find_by_product_id_conn(conn, product_id).await?
+                    .map_or(0, |item| (item.in_stock - item.reserved).max(0));
+                Err(ShopsterError::InsufficientStock { product_id, available })
             }
+            Err(diesel::result::Error::NotFound) => Err(ShopsterError::InvalidOperationError(
+                "Reserved stock cannot be negative".to_string(),
+            )),
             Err(e) => Err(ShopsterError::DatabaseError(e)),
         }
+    }
+
+    /// Books reserved units out of the warehouse: lowers `in_stock` and `reserved` together.
+    pub async fn ship_reserved_conn(conn: &mut AsyncPgConnection, product_id: i64, quantity: i64) -> Result<(), ShopsterError> {
+        let updated = diesel::update(warehouse::table)
+            .filter(warehouse::product_id.eq(product_id))
+            .filter(warehouse::in_stock.ge(quantity))
+            .filter(warehouse::reserved.ge(quantity))
+            .set((
+                warehouse::in_stock.eq(warehouse::in_stock - quantity),
+                warehouse::reserved.eq(warehouse::reserved - quantity),
+                warehouse::updated_at.eq(Some(Utc::now().naive_utc())),
+            ))
+            .execute(conn).await?;
+
+        if updated == 1 {
+            return Ok(());
+        }
+
+        match Self::find_by_product_id_conn(conn, product_id).await? {
+            Some(item) if item.in_stock >= quantity => Err(ShopsterError::InvalidOperationError(format!(
+                "Cannot ship product {product_id}: only {} of {quantity} units are reserved", item.reserved
+            ))),
+            item => Err(ShopsterError::InsufficientStock {
+                product_id,
+                available: item.map_or(0, |item| item.in_stock),
+            }),
+        }
+    }
+
+    async fn find_by_product_id_conn(conn: &mut AsyncPgConnection, product_id: i64) -> Result<Option<Self>, ShopsterError> {
+        Ok(warehouse::table
+            .filter(warehouse::product_id.eq(product_id))
+            .first(conn).await
+            .optional()?)
     }
 }

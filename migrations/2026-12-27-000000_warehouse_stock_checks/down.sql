@@ -1,0 +1,2 @@
+ALTER TABLE warehouse DROP CONSTRAINT warehouse_in_stock_non_negative;
+ALTER TABLE warehouse DROP CONSTRAINT warehouse_reserved_non_negative;

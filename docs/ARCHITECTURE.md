@@ -83,6 +83,10 @@ pub struct DatabaseSelector {
 }
 ```
 
+### TLS
+
+`tls.rs` connects the pool through `tokio-postgres-rustls` with certificate and host name verification; migrations use libpq.
+
 ### Data Isolation
 
 All SQL queries include tenant filtering:
@@ -188,6 +192,8 @@ New → InProgress → ReadyToShip → Shipping → Done
 ```
 Any of `New`, `InProgress`, `ReadyToShip`, `Shipping` may also transition directly to the terminal `Cancelled` status (e.g. customer cancellation, stock unavailable, fraud check failure). No transition is valid out of `Done` or `Cancelled`. Cancelling a reserving order releases its warehouse reservation.
 
+**Stock and concurrency:** reservations only succeed while `in_stock - reserved` covers the quantity (checked inside the `UPDATE`). `ReadyToShip -> Shipping` lowers `in_stock` and `reserved`; cancelling a shipped order does not restock. `update` and `remove` lock the order row (`SELECT ... FOR UPDATE`) and book stock in the same transaction, locking warehouse rows in product id order. `update` writes only status, addresses, customer id and contact fields, never payment or discount data.
+
 `PaymentStatus` is a separate axis from `OrderStatus` — fulfillment and payment progress independently of each other (e.g. an order can be `Cancelled` while `Paid`, awaiting refund, or `Shipping` while payment is still `Pending` for invoice/COD orders).
 
 **Operations:**
@@ -196,6 +202,7 @@ orders.get_all()
 orders.insert(&order)
 orders.update(&order)                                  // fulfillment status transitions, validated
 orders.update_payment_status(order_id, payment_status)  // payment status, independent of fulfillment
+orders.set_payment_reference(order_id, reference)       // external payment reference
 ```
 
 ### `warehouse.rs` - Inventory Management
@@ -285,14 +292,13 @@ settings.update_by_id(id, value)
 ### Order Status Transition
 
 ```
-1. User calls: orders.update_status(order_id, ReadyToShip)
-2. Orders handler:
-   - Checks if transition is valid
-3. If status changes to reserve status:
-   - Call warehouse.apply_reserved_delta()
-   - Reserve inventory for order items
-4. Update order.status in database
-5. Return updated order
+1. User calls: orders.update(&order) with the new status
+2. One transaction:
+   - lock the order row and validate the transition against the stored status
+   - ReadyToShip -> Shipping: lower in_stock and reserved
+   - reserving status -> Cancelled: release the reservation
+   - write status, addresses, customer id and contact fields
+3. Return the stored order
 ```
 
 ## Key Design Decisions

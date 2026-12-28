@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.8.0]
+
+### Fixed
+- Shipping an order (`ReadyToShip -> Shipping`) now lowers `in_stock` together with `reserved`; before, shipped goods became available again. ([#70](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/70))
+- Reserving more than `in_stock - reserved` is rejected, so products can no longer be oversold. ([#71](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/71))
+- `Orders::update` and `Orders::remove` lock the order and run in one transaction, so concurrent calls cannot release a reservation twice. ([#72](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/72))
+- A stale `Order` passed to `Orders::update` no longer overwrites payment data. ([#73](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/73))
+
+### Security
+- Pooled connections support TLS and verify the server certificate and host name (they used `NoTls` before). ([#74](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/74))
+
+### Changed (breaking)
+- `Orders::update` writes only status, addresses, customer id, contact fields and `updated_at`. Use `update_payment_status` and the new `set_payment_reference` for payment data; discount fields and `created_at` cannot be changed through it.
+- Orders and `Warehouse::apply_reserved_delta` fail with the new `ShopsterError::InsufficientStock` if stock is missing. A product without a warehouse entry has no stock (it was created implicitly before): create entries for all sellable products before upgrading. Backorders are not supported.
+- If the server offers TLS (`sslmode=prefer`, the default), an untrusted certificate is now an error. Add `sslrootcert=<pem>` to the connection string, use `DatabaseSelector::with_tls_config`, or set `sslmode=disable`.
+
+### Added
+- `DatabaseSelector::with_tls_config`, the `rustls` re-export, support for `sslmode=verify-ca` / `verify-full` and `sslrootcert` in pooled connections.
+
+### Migrations
+- `2026-12-27-000000_warehouse_stock_checks`: `in_stock >= 0` and `reserved >= 0`, added as `NOT VALID` so existing inconsistent rows do not block the upgrade.
+
+### Upgrading: correct stock of already shipped orders
+Orders shipped with earlier versions never reduced `in_stock`. Check the result against a stock count, then run once per tenant database, **before** new orders are shipped with 0.8.0. It also corrects shipments you have since adjusted by hand, so skip those products.
+
+```sql
+UPDATE warehouse w SET in_stock = GREATEST(w.in_stock - s.quantity, 0)
+FROM (SELECT i.product_id, SUM(i.quantity) AS quantity
+      FROM order_items i JOIN orders o ON o.id = i.order_id
+      WHERE o.status IN ('Shipping', 'Done')
+      GROUP BY i.product_id) s
+WHERE w.product_id = s.product_id;
+```
+
 ## [0.7.0]
 
 ### Changed (breaking)
