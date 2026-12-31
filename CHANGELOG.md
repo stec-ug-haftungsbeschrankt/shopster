@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Removed the unused internal modules for tags and images and added tests for payment attempts. No change to the public API.
+
 ## [0.9.0]
 
 ### Changed (breaking)

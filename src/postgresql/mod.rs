@@ -6,12 +6,10 @@ use crate::error::ShopsterError;
 pub mod dbbasket;
 pub mod dbcoupon;
 pub mod dbcustomer;
-pub mod dbimage;
 pub mod dborder;
 pub mod dbpaymentattempt;
 pub mod dbproduct;
 pub mod dbsettings;
-pub mod dbtag;
 pub mod dbwarehouse;
 
 /// Maximum identifier length accepted by PostgreSQL (`NAMEDATALEN - 1`).
