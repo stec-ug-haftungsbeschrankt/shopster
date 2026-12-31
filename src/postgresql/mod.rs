@@ -188,13 +188,24 @@ fn redact_keywords(connection_string: &str) -> Option<String> {
 
 pub struct DatabaseHelper;
 
+impl ParsedDatabaseUrl {
+    /// URL of the `postgres` maintenance database on the same server. Without a database
+    /// name libpq would use the user name, which need not exist as a database.
+    fn maintenance_url(&self) -> String {
+        match self.server_url.split_once('?') {
+            Some((server, query)) => format!("{server}/postgres?{query}"),
+            None => format!("{}/postgres", self.server_url),
+        }
+    }
+}
+
 impl DatabaseHelper {
     /// Creates the database named in the connection string.
     ///
     /// database url format: postgres://user:password@host:port/database
     pub fn create_database(db_url: &str) -> Result<(), ShopsterError> {
         let parsed = parse_database_url(db_url)?;
-        let mut conn = PgConnection::establish(&parsed.server_url)
+        let mut conn = PgConnection::establish(&parsed.maintenance_url())
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
         // The name was validated above; quoting is defence in depth.
         sql_query(format!("CREATE DATABASE \"{}\";", parsed.database_name)).execute(&mut conn)?;
@@ -224,7 +235,7 @@ impl DatabaseHelper {
     #[allow(dead_code)]
     pub fn drop_database(db_url: &str) -> Result<(), ShopsterError> {
         let parsed = parse_database_url(db_url)?;
-        let mut conn = PgConnection::establish(&parsed.server_url)
+        let mut conn = PgConnection::establish(&parsed.maintenance_url())
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
         sql_query(format!("DROP DATABASE \"{}\";", parsed.database_name)).execute(&mut conn)?;
         Ok(())
@@ -253,6 +264,17 @@ mod tests {
         let parsed = parse_database_url("postgres://u:p@h/shop?sslmode=require").unwrap();
         assert_eq!(parsed.database_name, "shop");
         assert_eq!(parsed.server_url, "postgres://u:p@h?sslmode=require");
+    }
+
+    #[test]
+    fn server_statements_run_in_the_maintenance_database() {
+        let plain = parse_database_url("postgres://u:p@h/shop").unwrap();
+        assert_eq!(plain.maintenance_url(), "postgres://u:p@h/postgres");
+        let query = parse_database_url("postgres://u:p@h/shop?sslmode=require").unwrap();
+        assert_eq!(
+            query.maintenance_url(),
+            "postgres://u:p@h/postgres?sslmode=require"
+        );
     }
 
     #[test]
