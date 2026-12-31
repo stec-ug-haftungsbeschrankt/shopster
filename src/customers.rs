@@ -8,12 +8,21 @@ use crate::error::ShopsterError;
 use crate::postgresql::dbcustomer::{
     DbCustomer, DbCustomerMessage, DbProfileMessage, dummy_verify, hash_password_argon2id,
 };
+use crate::postgresql::dbcustomertoken::{DbCustomerToken, TokenPurpose};
 use crate::validation::{invalid, is_valid_email, normalize_email, validate_password};
-use chrono::{NaiveDateTime, Utc};
+use chrono::{Duration, NaiveDateTime, Utc};
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
 use log::warn;
 use stec_tenet::password_hash_algorithm::PasswordHashAlgorithm;
 use uuid::Uuid;
+
+/// How long a password reset token is valid.
+pub const PASSWORD_RESET_VALIDITY: Duration = Duration::hours(1);
+/// How long an e-mail verification token is valid.
+pub const EMAIL_VERIFICATION_VALIDITY: Duration = Duration::hours(48);
+
+/// Name under which new password hashes are stored.
+const ALGORITHM: &str = "Argon2";
 
 /// A customer in the shop system.
 #[derive(Clone)]
@@ -269,47 +278,78 @@ impl Customers {
         Ok(true)
     }
 
-    pub async fn reset_password(
+    /// Sets a new password without any proof, for administrators. Self-service flows must
+    /// use [`request_password_reset`](Self::request_password_reset) and
+    /// [`reset_password`](Self::reset_password).
+    pub async fn set_password(
+        &self,
+        customer_id: Uuid,
+        new_password: &str,
+    ) -> Result<(), ShopsterError> {
+        validate_password(new_password)?;
+        DbCustomer::find(&self.tenant, customer_id).await?;
+        let hash = hash_password_argon2id(new_password)?;
+        DbCustomer::update_password(&self.tenant, customer_id, &hash, ALGORITHM).await
+    }
+
+    /// Issues a password reset token that is valid once for [`PASSWORD_RESET_VALIDITY`].
+    /// The host sends it to the customer's e-mail address; only a hash of it is stored.
+    /// Earlier reset tokens of the customer become invalid.
+    ///
+    /// Returns `None` for an unknown address. Show the user the same answer in both cases,
+    /// so that it cannot be found out who has an account.
+    pub async fn request_password_reset(
         &self,
         email: String,
+    ) -> Result<Option<String>, ShopsterError> {
+        match DbCustomer::find_by_email(&self.tenant, normalize_email(&email)).await {
+            Ok(customer) => DbCustomerToken::issue(
+                &self.tenant,
+                customer.id,
+                TokenPurpose::PasswordReset,
+                PASSWORD_RESET_VALIDITY,
+            )
+            .await
+            .map(Some),
+            Err(ShopsterError::DatabaseError(DieselError::NotFound)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Sets a new password for the owner of a reset token and uses up the token.
+    ///
+    /// An unknown, expired or already used token returns
+    /// [`ShopsterError::AuthenticationError`].
+    pub async fn reset_password(
+        &self,
+        token: &str,
         new_password: &str,
-    ) -> Result<bool, ShopsterError> {
+    ) -> Result<(), ShopsterError> {
         validate_password(new_password)?;
-        let mut db_customer =
-            DbCustomer::find_by_email(&self.tenant, normalize_email(&email)).await?;
+        let hash = hash_password_argon2id(new_password)?;
+        DbCustomerToken::reset_password(&self.tenant, token, &hash, ALGORITHM).await
+    }
 
-        db_customer.password = new_password.to_string();
-        db_customer.hash_password()?;
-
-        DbCustomer::update_password(
+    /// Issues a token that confirms the customer's current e-mail address, valid once for
+    /// [`EMAIL_VERIFICATION_VALIDITY`]. Changing the address invalidates it.
+    pub async fn request_email_verification(
+        &self,
+        customer_id: Uuid,
+    ) -> Result<String, ShopsterError> {
+        DbCustomer::find(&self.tenant, customer_id).await?;
+        DbCustomerToken::issue(
             &self.tenant,
-            db_customer.id,
-            &db_customer.password,
-            &db_customer.algorithm,
+            customer_id,
+            TokenPurpose::EmailVerification,
+            EMAIL_VERIFICATION_VALIDITY,
         )
-        .await?;
-
-        Ok(true)
+        .await
     }
 
-    pub async fn request_password_reset(&self, email: String) -> Result<bool, ShopsterError> {
-        let _db_customer = DbCustomer::find_by_email(&self.tenant, normalize_email(&email)).await?;
-        Ok(true)
-    }
-
-    pub async fn verify_email(&self, customer_id: Uuid) -> Result<Customer, ShopsterError> {
-        let db_customer = DbCustomer::find(&self.tenant, customer_id).await?;
-
-        let profile = DbProfileMessage {
-            email: db_customer.email.clone(),
-            email_verified: true,
-            full_name: db_customer.full_name.clone(),
-        };
-
-        let updated_db_customer = DbCustomer::update(&self.tenant, customer_id, profile).await?;
-
-        let customer = Customer::try_from(&updated_db_customer)?;
-        Ok(customer)
+    /// Marks the e-mail address as verified for the owner of a verification token.
+    pub async fn verify_email(&self, token: &str) -> Result<Customer, ShopsterError> {
+        let db_customer = DbCustomerToken::verify_email(&self.tenant, token).await?;
+        Customer::try_from(&db_customer)
     }
 
     pub async fn count_customers(&self) -> Result<i64, ShopsterError> {

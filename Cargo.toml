@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 readme = "README.md"
 homepage = "https://stecug.de"
 repository = "https://github.com/stec-ug-haftungsbeschrankt/shopster"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
 
@@ -27,6 +27,7 @@ log = "0.4.34"
 
 rand = "0.10.3"
 rust-argon2 = "3.0.0"
+sha2 = "0.11.3"
 aes-gcm = "0.11.1"
 
 serde = { version = "1.0.229", features = ["derive"] }

@@ -54,10 +54,11 @@ async fn all_migrations_can_be_reverted_and_run_again() {
 async fn upgrade_cleans_existing_data_and_stops_on_duplicate_accounts() {
     test_harness(|_, url| async move {
         let mut conn = empty_database(&url);
-        // Everything except the newest migration: the state of an existing installation.
-        let mut pending = conn.pending_migrations(MIGRATIONS).unwrap();
-        pending.pop();
-        for migration in &pending {
+        // The state of an installation before the integrity migration.
+        for migration in &conn.pending_migrations(MIGRATIONS).unwrap() {
+            if migration.name().to_string().starts_with("2026-12-31") {
+                break;
+            }
             conn.run_migration(migration).unwrap();
         }
 

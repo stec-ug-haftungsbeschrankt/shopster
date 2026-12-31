@@ -57,7 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Found {} customers matching 'John'", search_results.len());
 
     println!("\n=== Email Verification ===");
-    let verified = customers.verify_email(created.id).await?;
+    // The host sends the token to the customer, who returns it through a link.
+    let token = customers.request_email_verification(created.id).await?;
+    let verified = customers.verify_email(&token).await?;
     println!("Email verified: {}", verified.email_verified);
 
     println!("\n=== List All Customers ===");

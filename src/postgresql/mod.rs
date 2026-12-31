@@ -6,6 +6,7 @@ use crate::error::ShopsterError;
 pub mod dbbasket;
 pub mod dbcoupon;
 pub mod dbcustomer;
+pub mod dbcustomertoken;
 pub mod dborder;
 pub mod dbpaymentattempt;
 pub mod dbproduct;

@@ -340,11 +340,15 @@ async fn reset_password_test() {
                 .unwrap();
             assert!(is_valid);
 
-            let reset_result = customers
-                .reset_password(test_email.to_string(), reset_password)
+            let token = customers
+                .request_password_reset(test_email.to_string())
+                .await
+                .unwrap()
+                .expect("token for a known address");
+            customers
+                .reset_password(&token, reset_password)
                 .await
                 .unwrap();
-            assert!(reset_result);
 
             let is_valid = customers
                 .verify_password(created_customer.id, old_password)
@@ -358,10 +362,13 @@ async fn reset_password_test() {
                 .unwrap();
             assert!(is_valid);
 
-            let reset_result = customers
-                .reset_password("nonexistent@example.com".to_string(), "AnyPassword")
-                .await;
-            assert!(reset_result.is_err());
+            // The token works only once.
+            assert!(
+                customers
+                    .reset_password(&token, "AnotherPassword1")
+                    .await
+                    .is_err()
+            );
 
             customers.remove(created_customer.id).await.unwrap();
         },
@@ -401,16 +408,17 @@ async fn request_password_reset_test() {
 
             let created_customer = customers.insert(&new_customer).await.unwrap();
 
-            let request_result = customers
+            let token = customers
                 .request_password_reset(test_email.to_string())
                 .await
                 .unwrap();
-            assert!(request_result);
+            assert!(token.is_some());
 
-            let request_result = customers
+            let unknown = customers
                 .request_password_reset("nonexistent@example.com".to_string())
-                .await;
-            assert!(request_result.is_err());
+                .await
+                .unwrap();
+            assert!(unknown.is_none());
 
             customers.remove(created_customer.id).await.unwrap();
         },
@@ -450,7 +458,11 @@ async fn verify_email_test() {
             let created_customer = customers.insert(&new_customer).await.unwrap();
             assert!(!created_customer.email_verified);
 
-            let verified_customer = customers.verify_email(created_customer.id).await.unwrap();
+            let token = customers
+                .request_email_verification(created_customer.id)
+                .await
+                .unwrap();
+            let verified_customer = customers.verify_email(&token).await.unwrap();
             assert!(verified_customer.email_verified);
 
             let retrieved_customer = customers.get(created_customer.id).await.unwrap();
