@@ -13,7 +13,7 @@ Be respectful and constructive. We're building a welcoming community.
 - Rust 1.95+ (install from https://rustup.rs/)
 - PostgreSQL 12+
 - Docker (for running tests)
-- `cargo-nextest` for testing (install with `cargo install cargo-nextest --locked`)
+- `cargo-nextest` 0.9.98+ for testing (install with `cargo install cargo-nextest --locked`)
 
 ### Setup Development Environment
 
@@ -121,6 +121,23 @@ cargo nextest run
 # Generate documentation
 cargo doc --open
 ```
+
+#### Test database
+
+The integration tests need a running Docker daemon and use PostgreSQL 16
+(`postgres:16-alpine`). A finished run leaves no containers or volumes behind.
+
+- `cargo nextest run` starts one server for the whole run, using the setup script
+  `tests/start-postgres.sh` (configured in `.config/nextest.toml`). The script needs
+  `sh` and the `docker` CLI. Every test creates its own databases on that server.
+  A watcher removes the container when nextest exits, even if it was killed.
+- `cargo test` does not run setup scripts, so every test starts and removes a
+  server of its own. This is slower.
+- Test containers must not be stored in a `static`: statics are never dropped, so
+  the container would keep running. Use `common::test_harness`, or
+  `common::postgres_image()` for a test that needs a specially configured server.
+- On macOS with Docker Desktop, testcontainers may not find the daemon. Set
+  `DOCKER_HOST=unix://$HOME/.docker/run/docker.sock` in that case.
 
 ## Code Standards
 
