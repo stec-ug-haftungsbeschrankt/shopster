@@ -10,7 +10,21 @@ All notable changes to this project will be documented in this file.
 - `Orders::update` and `Orders::remove` lock the order and run in one transaction, so concurrent calls cannot release a reservation twice. ([#72](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/72))
 - A stale `Order` passed to `Orders::update` no longer overwrites payment data. ([#73](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/73))
 
+- Updates no longer overwrite `created_at`. ([#75](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/75))
+- Optional fields can be reset to `None` through updates. ([#76](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/76))
+- Merging a basket into itself no longer deletes it; a merge requires both baskets and updates the target's `updated_at`. ([#78](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/78))
+- Parallel `add_product_to_basket` calls no longer create duplicate positions. ([#80](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/80))
+- `calculate_basket_total` returns an error instead of panicking or wrapping around on overflow. ([#81](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/81))
+- Coupons are redeemed atomically, so `max_uses` cannot be exceeded. ([#82](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/82))
+- Empty tag and image lists are returned as empty instead of `[""]`. ([#97](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/97))
+- Search terms are matched literally, customer search ignores case, page 0 no longer fails and pages are stable. ([#99](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/99))
+- All migrations can be reverted. ([#106](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/106))
+- The README examples compile. ([#93](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/93))
+
 ### Security
+- Updated `serde_json` and `url` to fix the advisories reported by `cargo audit`; yanked `serde` and `pin-project-lite` releases were replaced. ([#110](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/110))
+- Logs contain only host, port and database of a connection string. ([#103](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/103))
+- Publishing runs only for version tags, in its own job, with pinned actions and without `--allow-dirty`. ([#63](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/63), [#90](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/90))
 - Pooled connections support TLS and verify the server certificate and host name (they used `NoTls` before). ([#74](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/74))
 
 ### Changed (breaking)
@@ -18,11 +32,35 @@ All notable changes to this project will be documented in this file.
 - Orders and `Warehouse::apply_reserved_delta` fail with the new `ShopsterError::InsufficientStock` if stock is missing. A product without a warehouse entry has no stock (it was created implicitly before): create entries for all sellable products before upgrading. Backorders are not supported.
 - If the server offers TLS (`sslmode=prefer`, the default), an untrusted certificate is now an error. Add `sslrootcert=<pem>` to the connection string, use `DatabaseSelector::with_tls_config`, or set `sslmode=disable`.
 
+- New orders need the status `New`, at least one item, quantities of 1 to `MAX_ITEM_QUANTITY`, non-negative prices and a single currency. ([#77](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/77))
+- `Orders::update` fails if `order.items` differ from the stored items (before, the change was silently ignored). It clears `customer_id` and contact fields that are `None`.
+- `Orders::remove` only deletes `New` or `Cancelled` orders whose payment is `Pending` or `Failed`. ([#94](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/94))
+- `Orders::update_payment_status` enforces the allowed transitions. ([#96](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/96))
+- E-mail addresses are stored trimmed and in lower case; duplicates return `ConflictError`. ([#86](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/86))
+- Passwords need 8 to 128 characters when they are set. Existing shorter passwords still work for login. ([#87](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/87))
+- Coupons are validated, codes are stored in upper case, and `increment_use_count` fails for coupons that are expired or used up. ([#83](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/83))
+- Products and stock are validated. `Warehouse::update_by_product_id` only writes `in_stock` and `low_stock_threshold`. ([#98](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/98))
+- Page sizes are capped at 200. Customer pages are ordered newest first.
+- Minimum Rust version is 1.95.
+
 ### Added
+- `Coupons::redeem`, the limits `MAX_ITEM_QUANTITY`, `MAX_PAGE_SIZE`, `MIN_PASSWORD_LENGTH`, `MAX_PASSWORD_LENGTH`.
+- `LICENSE`, `SECURITY.md`. ([#118](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/118))
 - `DatabaseSelector::with_tls_config`, the `rustls` re-export, support for `sslmode=verify-ca` / `verify-full` and `sslrootcert` in pooled connections.
 
 ### Migrations
 - `2026-12-27-000000_warehouse_stock_checks`: `in_stock >= 0` and `reserved >= 0`, added as `NOT VALID` so existing inconsistent rows do not block the upgrade.
+- `2026-12-31-000000_integrity_and_indexes`: indexes, check constraints (`NOT VALID`), one basket position per product (the newest duplicate wins), lower-case e-mail addresses and upper-case coupon codes. ([#50](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/50))
+
+### Upgrading: duplicate accounts and coupon codes
+The migration stops if two customers or coupons differ only in case or surrounding spaces; the tenant is not usable until that is resolved. Check every tenant database before upgrading:
+
+```sql
+SELECT lower(btrim(email)), count(*) FROM customers GROUP BY 1 HAVING count(*) > 1;
+SELECT upper(btrim(code)), count(*) FROM coupons GROUP BY 1 HAVING count(*) > 1;
+```
+
+Rows that violate one of the new check constraints stay readable but cannot be updated until they are corrected.
 
 ### Upgrading: correct stock of already shipped orders
 Orders shipped with earlier versions never reduced `in_stock`. Check the result against a stock count, then run once per tenant database, **before** new orders are shipped with 0.8.0. It also corrects shipments you have since adjusted by hand, so skip those products.
@@ -89,3 +127,15 @@ WHERE w.product_id = s.product_id;
 ### Migrations
 - `2026-06-29-000000_stripe_webhook_secret`
 - `2026-06-29-010000_orders_payment_reference`
+
+## [0.3.0] - 2026-06-18
+
+- Async API based on `diesel-async`, additional input validation, password changes separated from profile updates, atomic warehouse updates and checked order transitions.
+
+## [0.2.0] to [0.2.20] - 2025-06-06 to 2026-06-18
+
+- Tenant management through `stec_tenet` from crates.io, order item snapshots, order status handling, warehouse, orders linked to customers, documentation and dependency updates. These patch releases have no individual notes; see the Git history.
+
+## [0.1.0] - 2023-05-30
+
+- Initial version.

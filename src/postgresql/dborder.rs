@@ -1,26 +1,24 @@
-use chrono::NaiveDateTime;
-use serde::{Serialize, Deserialize};
-use diesel::{
-    self,
-    Queryable,
-    Insertable,
-};
-use diesel::prelude::*;
+use chrono::{NaiveDateTime, Utc};
 use diesel::deserialize::{self, FromSql, FromSqlRow};
 use diesel::expression::AsExpression;
 use diesel::pg::{Pg, PgValue};
+use diesel::prelude::*;
 use diesel::serialize::{self, IsNull, Output, ToSql};
-use diesel_async::{RunQueryDsl, AsyncPgConnection};
+use diesel::{self, Insertable, Queryable};
+use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use serde::{Deserialize, Serialize};
+use std::convert::TryFrom;
 use std::fmt;
 use std::io::Write;
-use std::convert::TryFrom;
 use uuid::Uuid;
 
 use crate::ShopsterError;
-use crate::schema::*;
 use crate::TenantDb;
+use crate::schema::*;
 
-#[derive(Debug, AsExpression, FromSqlRow, Serialize, Deserialize, PartialEq, PartialOrd, Copy, Clone)]
+#[derive(
+    Debug, AsExpression, FromSqlRow, Serialize, Deserialize, PartialEq, PartialOrd, Copy, Clone,
+)]
 #[diesel(sql_type = crate::schema::sql_types::DbOrderStatus)]
 pub enum DbOrderStatus {
     New,
@@ -28,7 +26,7 @@ pub enum DbOrderStatus {
     ReadyToShip,
     Shipping,
     Done,
-    Cancelled
+    Cancelled,
 }
 
 impl fmt::Display for DbOrderStatus {
@@ -89,18 +87,20 @@ impl TryFrom<i32> for DbOrderStatus {
             3 => Ok(DbOrderStatus::Shipping),
             4 => Ok(DbOrderStatus::Done),
             5 => Ok(DbOrderStatus::Cancelled),
-            _ => Err(format!("Unknown order status: {}", status))
+            _ => Err(format!("Unknown order status: {}", status)),
         }
     }
 }
 
-#[derive(Debug, AsExpression, FromSqlRow, Serialize, Deserialize, PartialEq, PartialOrd, Copy, Clone)]
+#[derive(
+    Debug, AsExpression, FromSqlRow, Serialize, Deserialize, PartialEq, PartialOrd, Copy, Clone,
+)]
 #[diesel(sql_type = crate::schema::sql_types::DbPaymentStatus)]
 pub enum DbPaymentStatus {
     Pending,
     Paid,
     Failed,
-    Refunded
+    Refunded,
 }
 
 impl fmt::Display for DbPaymentStatus {
@@ -153,13 +153,14 @@ impl TryFrom<i32> for DbPaymentStatus {
             1 => Ok(DbPaymentStatus::Paid),
             2 => Ok(DbPaymentStatus::Failed),
             3 => Ok(DbPaymentStatus::Refunded),
-            _ => Err(format!("Unknown payment status: {}", status))
+            _ => Err(format!("Unknown payment status: {}", status)),
         }
     }
 }
 
-
-#[derive(Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable, AsChangeset)]
+#[derive(
+    Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable, AsChangeset,
+)]
 #[diesel(table_name = orders)]
 pub struct DbOrder {
     pub id: i64,
@@ -181,7 +182,7 @@ pub struct DbOrder {
 /// The columns [`crate::orders::Orders::update`] may change. Payment and discount fields
 /// and `created_at` are deliberately absent, so a stale `Order` cannot overwrite them.
 #[derive(Debug, AsChangeset)]
-#[diesel(table_name = orders)]
+#[diesel(table_name = orders, treat_none_as_null = true)]
 pub struct DbOrderChangeset {
     pub customer_id: Option<Uuid>,
     pub status: DbOrderStatus,
@@ -230,7 +231,9 @@ impl From<&DbOrder> for InsertableDbOrder {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable, AsChangeset)]
+#[derive(
+    Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable, AsChangeset,
+)]
 #[diesel(table_name = order_items)]
 pub struct DbOrderItem {
     pub id: i64,
@@ -294,50 +297,70 @@ impl From<&DbOrderItem> for InsertableDbOrderItem {
 }
 
 impl DbOrderItem {
-    pub async fn get_for_order(tenant: &TenantDb, order_id: i64) -> Result<Vec<Self>, ShopsterError> {
+    pub async fn get_for_order(
+        tenant: &TenantDb,
+        order_id: i64,
+    ) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
         Self::get_for_order_conn(&mut conn, order_id).await
     }
 
-    pub async fn get_for_order_conn(conn: &mut AsyncPgConnection, order_id: i64) -> Result<Vec<Self>, ShopsterError> {
+    pub async fn get_for_order_conn(
+        conn: &mut AsyncPgConnection,
+        order_id: i64,
+    ) -> Result<Vec<Self>, ShopsterError> {
         let items = order_items::table
             .filter(order_items::order_id.eq(order_id))
-            .get_results(conn).await?;
+            .get_results(conn)
+            .await?;
         Ok(items)
     }
 
-    pub async fn create_for_order(tenant: &TenantDb, items: Vec<DbOrderItem>) -> Result<Vec<Self>, ShopsterError> {
+    pub async fn create_for_order(
+        tenant: &TenantDb,
+        items: Vec<DbOrderItem>,
+    ) -> Result<Vec<Self>, ShopsterError> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
 
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-        let insertables: Vec<InsertableDbOrderItem> = items.iter().map(InsertableDbOrderItem::from).collect();
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let insertables: Vec<InsertableDbOrderItem> =
+            items.iter().map(InsertableDbOrderItem::from).collect();
         let db_items = diesel::insert_into(order_items::table)
             .values(insertables)
-            .get_results(&mut conn).await?;
+            .get_results(&mut conn)
+            .await?;
         Ok(db_items)
     }
 
-    pub async fn create_for_order_conn(conn: &mut AsyncPgConnection, items: Vec<DbOrderItem>) -> Result<Vec<Self>, ShopsterError> {
+    pub async fn create_for_order_conn(
+        conn: &mut AsyncPgConnection,
+        items: Vec<DbOrderItem>,
+    ) -> Result<Vec<Self>, ShopsterError> {
         if items.is_empty() {
             return Ok(Vec::new());
         }
 
-        let insertables: Vec<InsertableDbOrderItem> = items.iter().map(InsertableDbOrderItem::from).collect();
+        let insertables: Vec<InsertableDbOrderItem> =
+            items.iter().map(InsertableDbOrderItem::from).collect();
         let db_items = diesel::insert_into(order_items::table)
             .values(insertables)
-            .get_results(conn).await?;
+            .get_results(conn)
+            .await?;
         Ok(db_items)
     }
 }
 
-
-
 impl DbOrder {
-
     pub async fn list(
         tenant: &TenantDb,
         status: Option<DbOrderStatus>,
@@ -347,7 +370,10 @@ impl DbOrder {
         offset: i64,
     ) -> Result<(Vec<Self>, i64), ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         // We build the filtered query using Diesel's boxed queries for composability.
         let mut base = orders::table.into_boxed();
@@ -376,79 +402,113 @@ impl DbOrder {
         };
 
         let items: Vec<DbOrder> = base
-            .order(orders::created_at.desc())
+            .order((orders::created_at.desc(), orders::id.desc()))
             .limit(limit)
             .offset(offset)
-            .load(&mut conn).await?;
+            .load(&mut conn)
+            .await?;
 
         Ok((items, total))
     }
 
     pub async fn find(tenant: &TenantDb, id: i64) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let order = orders::table
             .filter(orders::id.eq(id))
-            .first(&mut conn).await?;
+            .first(&mut conn)
+            .await?;
         Ok(order)
     }
 
     pub async fn get_all(tenant: &TenantDb) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let orders = orders::table.load(&mut conn).await?;
         Ok(orders)
     }
 
-    pub async fn get_by_customer_id(tenant: &TenantDb, customer_id: Uuid) -> Result<Vec<Self>, ShopsterError> {
+    pub async fn get_by_customer_id(
+        tenant: &TenantDb,
+        customer_id: Uuid,
+    ) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let orders = orders::table
             .filter(orders::customer_id.eq(customer_id))
-            .load(&mut conn).await?;
+            .load(&mut conn)
+            .await?;
         Ok(orders)
     }
 
-    pub async fn find_by_payment_reference(tenant: &TenantDb, payment_reference: &str) -> Result<Option<Self>, ShopsterError> {
+    pub async fn find_by_payment_reference(
+        tenant: &TenantDb,
+        payment_reference: &str,
+    ) -> Result<Option<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let order = orders::table
             .filter(orders::payment_reference.eq(payment_reference))
-            .first(&mut conn).await
+            .first(&mut conn)
+            .await
             .optional()?;
         Ok(order)
     }
 
     pub async fn get_without_customer_id(tenant: &TenantDb) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let orders = orders::table
             .filter(orders::customer_id.is_null())
-            .load(&mut conn).await?;
+            .load(&mut conn)
+            .await?;
         Ok(orders)
     }
 
     pub async fn create(tenant: &TenantDb, order: DbOrder) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let insertable = InsertableDbOrder::from(&order);
         let db_order = diesel::insert_into(orders::table)
             .values(insertable)
-            .get_result(&mut conn).await?;
+            .get_result(&mut conn)
+            .await?;
         Ok(db_order)
     }
 
-    pub async fn create_conn(conn: &mut AsyncPgConnection, order: DbOrder) -> Result<Self, ShopsterError> {
+    pub async fn create_conn(
+        conn: &mut AsyncPgConnection,
+        order: DbOrder,
+    ) -> Result<Self, ShopsterError> {
         let insertable = InsertableDbOrder::from(&order);
         let db_order = diesel::insert_into(orders::table)
             .values(insertable)
-            .get_result(conn).await?;
+            .get_result(conn)
+            .await?;
         Ok(db_order)
     }
 
@@ -457,43 +517,66 @@ impl DbOrder {
         let order = orders::table
             .filter(orders::id.eq(id))
             .for_update()
-            .first(conn).await?;
+            .first(conn)
+            .await?;
         Ok(order)
     }
 
-    pub async fn update_conn(conn: &mut AsyncPgConnection, id: i64, changes: DbOrderChangeset) -> Result<Self, ShopsterError> {
+    pub async fn update_conn(
+        conn: &mut AsyncPgConnection,
+        id: i64,
+        changes: DbOrderChangeset,
+    ) -> Result<Self, ShopsterError> {
         let db_order = diesel::update(orders::table)
             .filter(orders::id.eq(id))
             .set(changes)
-            .get_result(conn).await?;
+            .get_result(conn)
+            .await?;
         Ok(db_order)
     }
 
-    pub async fn update_payment_reference(tenant: &TenantDb, id: i64, payment_reference: Option<&str>) -> Result<Self, ShopsterError> {
+    pub async fn update_payment_reference(
+        tenant: &TenantDb,
+        id: i64,
+        payment_reference: Option<&str>,
+    ) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let db_order = diesel::update(orders::table)
             .filter(orders::id.eq(id))
             .set(orders::payment_reference.eq(payment_reference))
-            .get_result(&mut conn).await?;
+            .get_result(&mut conn)
+            .await?;
         Ok(db_order)
     }
 
-    pub async fn update_payment_status(tenant: &TenantDb, id: i64, payment_status: DbPaymentStatus) -> Result<Self, ShopsterError> {
-        let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-
+    pub async fn update_payment_status_conn(
+        conn: &mut AsyncPgConnection,
+        id: i64,
+        payment_status: DbPaymentStatus,
+    ) -> Result<Self, ShopsterError> {
         let db_order = diesel::update(orders::table)
             .filter(orders::id.eq(id))
-            .set(orders::payment_status.eq(payment_status))
-            .get_result(&mut conn).await?;
+            .set((
+                orders::payment_status.eq(payment_status),
+                orders::updated_at.eq(Some(Utc::now().naive_utc())),
+            ))
+            .get_result(conn)
+            .await?;
         Ok(db_order)
     }
 
-    pub async fn delete_conn(conn: &mut AsyncPgConnection, id: i64) -> Result<usize, ShopsterError> {
+    pub async fn delete_conn(
+        conn: &mut AsyncPgConnection,
+        id: i64,
+    ) -> Result<usize, ShopsterError> {
         let res = diesel::delete(orders::table.filter(orders::id.eq(id)))
-            .execute(conn).await?;
+            .execute(conn)
+            .await?;
         Ok(res)
     }
 }

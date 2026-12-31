@@ -1,21 +1,22 @@
 //! Order management and processing.
 
+use chrono::{NaiveDateTime, Utc};
 use std::collections::BTreeMap;
 use std::fmt;
 use uuid::Uuid;
-use chrono::{NaiveDateTime, Utc};
 
 use diesel_async::AsyncConnection;
 
 use crate::TenantDb;
-use crate::error::ShopsterError;
 use crate::baskets::Baskets;
+use crate::error::ShopsterError;
 use crate::postgresql::dborder::DbOrder;
 use crate::postgresql::dborder::DbOrderChangeset;
 use crate::postgresql::dborder::DbOrderItem;
 use crate::postgresql::dborder::DbOrderStatus;
 use crate::postgresql::dborder::DbPaymentStatus;
 use crate::postgresql::dbwarehouse::DbWarehouse;
+use crate::validation::{self, invalid};
 
 /// Filter for [`Orders::list`].
 #[derive(Debug, Clone, Default)]
@@ -132,18 +133,8 @@ pub struct OrderItemSnapshot {
 
 impl From<&DbOrderItem> for OrderItemSnapshot {
     fn from(db_item: &DbOrderItem) -> Self {
-        let tags = db_item
-            .tags
-            .split('|')
-            .filter(|tag| !tag.is_empty())
-            .map(String::from)
-            .collect();
-        let additional_images = db_item
-            .additional_images
-            .split('|')
-            .filter(|image| !image.is_empty())
-            .map(String::from)
-            .collect();
+        let tags = validation::split_list(&db_item.tags);
+        let additional_images = validation::split_list(&db_item.additional_images);
 
         OrderItemSnapshot {
             id: db_item.id,
@@ -233,7 +224,7 @@ impl From<&Order> for DbOrder {
 
 /// Handler for order management operations.
 pub struct Orders {
-    tenant: TenantDb
+    tenant: TenantDb,
 }
 
 impl Orders {
@@ -242,7 +233,10 @@ impl Orders {
     }
 
     fn is_reserving_status(status: OrderStatus) -> bool {
-        matches!(status, OrderStatus::New | OrderStatus::InProgress | OrderStatus::ReadyToShip)
+        matches!(
+            status,
+            OrderStatus::New | OrderStatus::InProgress | OrderStatus::ReadyToShip
+        )
     }
 
     fn is_valid_transition(from: OrderStatus, to: OrderStatus) -> bool {
@@ -259,6 +253,52 @@ impl Orders {
         )
     }
 
+    /// Allowed payment status changes. `Refunded` is final.
+    fn is_valid_payment_transition(from: PaymentStatus, to: PaymentStatus) -> bool {
+        matches!(
+            (from, to),
+            (PaymentStatus::Pending, PaymentStatus::Paid)
+                | (PaymentStatus::Pending, PaymentStatus::Failed)
+                | (PaymentStatus::Failed, PaymentStatus::Pending)
+                | (PaymentStatus::Failed, PaymentStatus::Paid)
+                | (PaymentStatus::Paid, PaymentStatus::Refunded)
+        )
+    }
+
+    /// Checks everything about a new order that does not need the database.
+    fn validate_new_order(order: &Order) -> Result<(), ShopsterError> {
+        if order.delivery_address.trim().is_empty() {
+            return Err(invalid("Delivery address cannot be empty"));
+        }
+        if order.billing_address.trim().is_empty() {
+            return Err(invalid("Billing address cannot be empty"));
+        }
+        if order.status != OrderStatus::New {
+            return Err(invalid("A new order must have the status New"));
+        }
+        let Some(first) = order.items.first() else {
+            return Err(invalid("An order needs at least one item"));
+        };
+        for item in &order.items {
+            validation::validate_quantity(item.quantity)?;
+            validation::validate_non_negative(item.price.amount, "Price")?;
+            validation::validate_currency(&item.price.currency)?;
+            validation::validate_weight(item.weight)?;
+            validation::validate_list_values(&item.tags, "Tags")?;
+            validation::validate_list_values(&item.additional_images, "Images")?;
+            if item.price.currency != first.price.currency {
+                return Err(invalid("All order items must use the same currency"));
+            }
+        }
+        if let Some(total) = order.charged_total {
+            validation::validate_non_negative(total, "Charged total")?;
+        }
+        if let Some(discount) = order.discount_amount {
+            validation::validate_non_negative(discount, "Discount")?;
+        }
+        Ok(())
+    }
+
     /// Total quantity per product, ordered by product id so that concurrent transactions
     /// lock warehouse rows in the same order and cannot deadlock.
     fn quantities_by_product(items: &[DbOrderItem]) -> Result<BTreeMap<i64, i64>, ShopsterError> {
@@ -273,8 +313,13 @@ impl Orders {
     }
 
     /// Lists orders with optional filtering and pagination. Returns (items, total_count).
-    pub async fn list(&self, filter: OrderListFilter, limit: i64, offset: i64) -> Result<(Vec<Order>, i64), ShopsterError> {
-        let limit = if limit <= 0 { 50 } else { limit };
+    pub async fn list(
+        &self,
+        filter: OrderListFilter,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<Order>, i64), ShopsterError> {
+        let limit = validation::clamp_limit(limit);
         let offset = if offset < 0 { 0 } else { offset };
 
         let (db_orders, total) = DbOrder::list(
@@ -284,7 +329,8 @@ impl Orders {
             filter.customer_id,
             limit,
             offset,
-        ).await?;
+        )
+        .await?;
 
         let mut orders = Vec::new();
         for db_order in db_orders {
@@ -426,8 +472,13 @@ impl Orders {
         Ok(orders)
     }
 
-    pub async fn get_by_payment_reference(&self, payment_reference: &str) -> Result<Option<Order>, ShopsterError> {
-        let Some(db_order) = DbOrder::find_by_payment_reference(&self.tenant, payment_reference).await? else {
+    pub async fn get_by_payment_reference(
+        &self,
+        payment_reference: &str,
+    ) -> Result<Option<Order>, ShopsterError> {
+        let Some(db_order) =
+            DbOrder::find_by_payment_reference(&self.tenant, payment_reference).await?
+        else {
             return Ok(None);
         };
         let db_items = DbOrderItem::get_for_order(&self.tenant, db_order.id).await?;
@@ -461,28 +512,31 @@ impl Orders {
     /// the same database transaction. Callers that use [`Orders::create_from_basket`]
     /// must not perform a separate reservation — it is already handled here.
     ///
+    /// # Validation
+    ///
+    /// A new order needs the status [`OrderStatus::New`], both addresses and at least one
+    /// item. Quantities are 1 to [`MAX_ITEM_QUANTITY`](crate::MAX_ITEM_QUANTITY), prices
+    /// are not negative and all items share one ISO 4217 currency. Prices are stored as
+    /// given: they are **not** compared with the product catalog.
+    ///
     /// # Errors
+    ///
+    /// [`ShopsterError::InvalidOperationError`] if the order is invalid.
     ///
     /// [`ShopsterError::InsufficientStock`] if a product has fewer unreserved units than
     /// ordered (a product without a warehouse entry has none). Nothing is stored then.
     pub async fn insert(&self, order: &Order) -> Result<Order, ShopsterError> {
-        if order.delivery_address.trim().is_empty() {
-            return Err(ShopsterError::InvalidOperationError(
-                "Delivery address cannot be empty".to_string(),
-            ));
-        }
-        if order.billing_address.trim().is_empty() {
-            return Err(ShopsterError::InvalidOperationError(
-                "Billing address cannot be empty".to_string(),
-            ));
-        }
+        Self::validate_new_order(order)?;
 
         let pool = self.tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let db_order = DbOrder::from(order);
-        let mut db_items_input: Vec<DbOrderItem> = order.items.iter().map(DbOrderItem::from).collect();
-        let is_reserving = Self::is_reserving_status(order.status);
+        let mut db_items_input: Vec<DbOrderItem> =
+            order.items.iter().map(DbOrderItem::from).collect();
 
         conn.transaction(async |conn| {
             let created_order = DbOrder::create_conn(conn, db_order).await?;
@@ -491,12 +545,12 @@ impl Orders {
                 db_item.order_id = created_order.id;
             }
             let created_items = DbOrderItem::create_for_order_conn(conn, db_items_input).await?;
-            let items: Vec<OrderItemSnapshot> = created_items.iter().map(OrderItemSnapshot::from).collect();
+            let items: Vec<OrderItemSnapshot> =
+                created_items.iter().map(OrderItemSnapshot::from).collect();
 
-            if is_reserving {
-                for (product_id, quantity) in Self::quantities_by_product(&created_items)? {
-                    DbWarehouse::apply_reserved_delta_conn(conn, product_id, quantity).await?;
-                }
+            // Every new order starts as `New`, so its stock is always reserved.
+            for (product_id, quantity) in Self::quantities_by_product(&created_items)? {
+                DbWarehouse::apply_reserved_delta_conn(conn, product_id, quantity).await?;
             }
 
             Ok(Order {
@@ -516,14 +570,19 @@ impl Orders {
                 contact_email: created_order.contact_email,
                 contact_name: created_order.contact_name,
             })
-        }).await
+        })
+        .await
     }
 
     /// Updates an order's status, addresses, customer and contact fields.
     ///
-    /// Payment status, payment reference, discount fields, `created_at` and the items of
-    /// `order` are **not** written, so a stale `Order` cannot undo a payment recorded in the
-    /// meantime. Use [`Orders::update_payment_status`] and
+    /// Payment status, payment reference, discount fields and `created_at` are **not**
+    /// written, so a stale `Order` cannot undo a payment recorded in the meantime.
+    ///
+    /// `customer_id`, `contact_email` and `contact_name` are cleared when they are `None`.
+    ///
+    /// Items cannot be changed: `order.items` must match the stored items, otherwise the
+    /// call fails and nothing is written. Use [`Orders::update_payment_status`] and
     /// [`Orders::set_payment_reference`] for payment data. The returned `Order` reflects
     /// what is stored.
     ///
@@ -537,9 +596,14 @@ impl Orders {
     /// calls are applied one after another.
     pub async fn update(&self, order: &Order) -> Result<Order, ShopsterError> {
         let pool = self.tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let order_id = order.id;
+        let mut expected_items = order.items.clone();
+        expected_items.sort_by_key(|item| item.id);
         let next_status = order.status;
         let changes = DbOrderChangeset {
             customer_id: order.customer_id,
@@ -552,9 +616,12 @@ impl Orders {
         };
 
         conn.transaction(async |conn| {
-            let previous_status: OrderStatus = DbOrder::lock_conn(conn, order_id).await?.status.into();
+            let previous_status: OrderStatus =
+                DbOrder::lock_conn(conn, order_id).await?.status.into();
 
-            if previous_status != next_status && !Self::is_valid_transition(previous_status, next_status) {
+            if previous_status != next_status
+                && !Self::is_valid_transition(previous_status, next_status)
+            {
                 return Err(ShopsterError::InvalidOperationError(format!(
                     "Invalid order status transition: {} -> {}",
                     previous_status, next_status
@@ -562,9 +629,16 @@ impl Orders {
             }
 
             let db_items = DbOrderItem::get_for_order_conn(conn, order_id).await?;
+            let mut stored_items: Vec<OrderItemSnapshot> =
+                db_items.iter().map(OrderItemSnapshot::from).collect();
+            stored_items.sort_by_key(|item| item.id);
+            if stored_items != expected_items {
+                return Err(invalid("Order items cannot be changed"));
+            }
 
             // Valid transitions never go back into a reserving status.
-            if Self::is_reserving_status(previous_status) && !Self::is_reserving_status(next_status) {
+            if Self::is_reserving_status(previous_status) && !Self::is_reserving_status(next_status)
+            {
                 for (product_id, quantity) in Self::quantities_by_product(&db_items)? {
                     if next_status == OrderStatus::Shipping {
                         DbWarehouse::ship_reserved_conn(conn, product_id, quantity).await?;
@@ -593,17 +667,34 @@ impl Orders {
                 contact_email: updated_order.contact_email,
                 contact_name: updated_order.contact_name,
             })
-        }).await
+        })
+        .await
     }
 
     /// Deletes an order, releasing its reservation if it still holds one. Both happen in
     /// one transaction with the order row locked.
+    ///
+    /// Only orders that are `New` or `Cancelled` and whose payment is `Pending` or `Failed`
+    /// can be deleted. All others are business records that have to be retained.
     pub async fn remove(&self, order_id: i64) -> Result<bool, ShopsterError> {
         let pool = self.tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         conn.transaction(async |conn| {
-            let status: OrderStatus = DbOrder::lock_conn(conn, order_id).await?.status.into();
+            let stored = DbOrder::lock_conn(conn, order_id).await?;
+            let status: OrderStatus = stored.status.into();
+            let payment_status: PaymentStatus = stored.payment_status.into();
+
+            if !matches!(status, OrderStatus::New | OrderStatus::Cancelled)
+                || !matches!(payment_status, PaymentStatus::Pending | PaymentStatus::Failed)
+            {
+                return Err(invalid(format!(
+                    "Order cannot be deleted in status {status} with payment status {payment_status:?}"
+                )));
+            }
 
             if Self::is_reserving_status(status) {
                 let db_items = DbOrderItem::get_for_order_conn(conn, order_id).await?;
@@ -627,7 +718,17 @@ impl Orders {
     /// [`Orders::update`]. For guest (storefront) orders where `customer_id` will be
     /// `None`, pass `contact_email` and `contact_name` so later notifications and admin
     /// views have a name and email to work with.
-    pub async fn create_from_basket(&self, basket_id: Uuid, delivery_address: String, billing_address: String, payment_reference: Option<String>, payment_status: PaymentStatus, contact_email: Option<String>, contact_name: Option<String>) -> Result<Order, ShopsterError> {
+    #[allow(clippy::too_many_arguments)] // Grouping them would break the public API.
+    pub async fn create_from_basket(
+        &self,
+        basket_id: Uuid,
+        delivery_address: String,
+        billing_address: String,
+        payment_reference: Option<String>,
+        payment_status: PaymentStatus,
+        contact_email: Option<String>,
+        contact_name: Option<String>,
+    ) -> Result<Order, ShopsterError> {
         let baskets = Baskets::new(self.tenant.clone());
         let basket_items = baskets.get_products_with_details(basket_id).await?;
 
@@ -681,7 +782,11 @@ impl Orders {
 
     /// Stores (or clears) the external payment reference of an order, e.g. a Stripe
     /// Checkout Session id.
-    pub async fn set_payment_reference(&self, order_id: i64, payment_reference: Option<&str>) -> Result<Order, ShopsterError> {
+    pub async fn set_payment_reference(
+        &self,
+        order_id: i64,
+        payment_reference: Option<&str>,
+    ) -> Result<Order, ShopsterError> {
         DbOrder::update_payment_reference(&self.tenant, order_id, payment_reference).await?;
         self.get_by_id(order_id).await
     }
@@ -691,8 +796,40 @@ impl Orders {
     /// This bypasses fulfillment transition validation, since payment state changes
     /// (e.g. a Stripe webhook confirming or refunding a payment) are orthogonal to
     /// the order's shipping lifecycle.
-    pub async fn update_payment_status(&self, order_id: i64, payment_status: PaymentStatus) -> Result<Order, ShopsterError> {
-        let updated_order = DbOrder::update_payment_status(&self.tenant, order_id, payment_status.into()).await?;
+    ///
+    /// Allowed changes: `Pending` to `Paid` or `Failed`, `Failed` to `Pending` or `Paid`,
+    /// and `Paid` to `Refunded`. Setting the current status again does nothing, so a
+    /// webhook can safely be delivered twice. Every other change, e.g. a late `Failed`
+    /// after `Paid`, returns [`ShopsterError::InvalidOperationError`].
+    pub async fn update_payment_status(
+        &self,
+        order_id: i64,
+        payment_status: PaymentStatus,
+    ) -> Result<Order, ShopsterError> {
+        let pool = self.tenant.pool().await?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+
+        let updated_order = conn
+            .transaction(async |conn| {
+                let stored = DbOrder::lock_conn(conn, order_id).await?;
+                let previous: PaymentStatus = stored.payment_status.into();
+
+                if previous == payment_status {
+                    return Ok::<_, ShopsterError>(stored);
+                }
+                if !Self::is_valid_payment_transition(previous, payment_status) {
+                    return Err(invalid(format!(
+                        "Invalid payment status transition: {previous:?} -> {payment_status:?}"
+                    )));
+                }
+                DbOrder::update_payment_status_conn(conn, order_id, payment_status.into()).await
+            })
+            .await?;
+        drop(conn);
+
         let db_items = DbOrderItem::get_for_order(&self.tenant, updated_order.id).await?;
         let items = db_items.iter().map(OrderItemSnapshot::from).collect();
 

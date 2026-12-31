@@ -19,7 +19,9 @@ fn certificate_authority() -> (String, Issuer<'static, KeyPair>) {
     let mut params = CertificateParams::new(Vec::new()).unwrap();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     // Distinct from the server certificate's name, or OpenSSL takes that for self-signed.
-    params.distinguished_name.push(DnType::CommonName, "Shopster test CA");
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "Shopster test CA");
     let pem = params.self_signed(&key).unwrap().pem();
     (pem, Issuer::new(params, key))
 }
@@ -28,14 +30,21 @@ fn certificate_authority() -> (String, Issuer<'static, KeyPair>) {
 async fn pool_connects_to_a_hostssl_only_server_and_verifies_the_certificate() {
     let (ca_pem, issuer) = certificate_authority();
     let server_key = KeyPair::generate().unwrap();
-    let server_cert = CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap()
-        .signed_by(&server_key, &issuer).unwrap();
+    let server_cert = CertificateParams::new(vec!["127.0.0.1".to_string()])
+        .unwrap()
+        .signed_by(&server_key, &issuer)
+        .unwrap();
 
     let node = Postgres::default()
         .with_copy_to("/certs/server.crt", server_cert.pem().into_bytes())
         .with_copy_to("/certs/server.key", server_key.serialize_pem().into_bytes())
-        .with_copy_to("/docker-entrypoint-initdb.d/tls.sh", ENABLE_TLS.as_bytes().to_vec())
-        .start().await.unwrap();
+        .with_copy_to(
+            "/docker-entrypoint-initdb.d/tls.sh",
+            ENABLE_TLS.as_bytes().to_vec(),
+        )
+        .start()
+        .await
+        .unwrap();
     let port = node.get_host_port_ipv4(5432).await.unwrap();
 
     let directory = std::env::temp_dir();
@@ -58,13 +67,20 @@ async fn pool_connects_to_a_hostssl_only_server_and_verifies_the_certificate() {
     // `require` is what libpq (migrations) and the pool both have to honour.
     let trusted = format!("{base}?sslmode=require&sslrootcert={}", ca_path.display());
     let (shop, tenant) = shop_with(trusted).await;
-    shop.settings(tenant).unwrap().get_all().await.expect("pooled TLS connection");
+    shop.settings(tenant)
+        .unwrap()
+        .get_all()
+        .await
+        .expect("pooled TLS connection");
 
     // libpq's `require` without sslrootcert does not verify, so migrations pass here and
     // only the pool can reject the unknown CA.
     let untrusted = format!("{base}?sslmode=require");
     let (shop, tenant) = shop_with(untrusted).await;
-    assert!(shop.settings(tenant).unwrap().get_all().await.is_err(), "unknown CA must be rejected");
+    assert!(
+        shop.settings(tenant).unwrap().get_all().await.is_err(),
+        "unknown CA must be rejected"
+    );
 
     let _ = std::fs::remove_file(ca_path);
 }

@@ -1,6 +1,6 @@
 //! Product management and catalog operations example.
 
-use stec_shopster::{Shopster, DatabaseSelector, products::Product, products::Price};
+use stec_shopster::{DatabaseSelector, Shopster, products::Price, products::Product};
 use stec_tenet::Tenet;
 
 #[tokio::main]
@@ -11,7 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shopster_db = "postgres://postgres:postgres@localhost/shopster_db";
 
     let tenet = Tenet::new(tenet_db.to_string());
-    let mut db_selector = DatabaseSelector::new(tenet);
+    let db_selector = DatabaseSelector::new(tenet);
     let tenant_id = db_selector.add_default(shopster_db.to_string()).await?;
 
     let shopster = Shopster::new(db_selector);
@@ -26,7 +26,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         title: "Professional Laptop".to_string(),
         short_description: "High-performance laptop".to_string(),
         description: "Latest generation laptop with 16GB RAM and 512GB SSD".to_string(),
-        tags: vec!["electronics".to_string(), "computers".to_string(), "portable".to_string()],
+        tags: vec![
+            "electronics".to_string(),
+            "computers".to_string(),
+            "portable".to_string(),
+        ],
         image_url: "https://example.com/laptop.jpg".to_string(),
         additional_images: vec!["https://example.com/laptop-side.jpg".to_string()],
         price: Some(Price {
@@ -39,7 +43,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let created_laptop = products.insert(&laptop).await?;
-    println!("Created product: {} (ID: {})", created_laptop.title, created_laptop.id);
+    println!(
+        "Created product: {} (ID: {})",
+        created_laptop.title, created_laptop.id
+    );
 
     let mouse = Product {
         id: 0,
@@ -61,14 +68,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let created_mouse = products.insert(&mouse).await?;
-    println!("Created product: {} (ID: {})", created_mouse.title, created_mouse.id);
+    println!(
+        "Created product: {} (ID: {})",
+        created_mouse.title, created_mouse.id
+    );
 
     println!("\n=== Catalog ===");
     let all_products = products.get_all().await?;
     println!("Total products: {}", all_products.len());
     for product in &all_products {
         if let Some(price) = &product.price {
-            println!("  - {} ({}): ${}", product.title, product.article_number, price.amount as f64 / 100.0);
+            println!(
+                "  - {} ({}): ${}",
+                product.title,
+                product.article_number,
+                price.amount as f64 / 100.0
+            );
         }
     }
 
@@ -109,7 +124,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let warehouse_item = warehouse.insert(&laptop_stock).await?;
-    println!("Added to warehouse: {} units (ID: {})", warehouse_item.in_stock, warehouse_item.id);
+    println!(
+        "Added to warehouse: {} units (ID: {})",
+        warehouse_item.in_stock, warehouse_item.id
+    );
     println!("  In stock: {}", warehouse_item.in_stock);
     println!("  Reserved: {}", warehouse_item.reserved);
     println!("  Available: {}", warehouse_item.available());
@@ -118,8 +136,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let inventory = warehouse.get_all().await?;
     for item in inventory {
         if let Ok(product) = products.get(item.product_id).await {
-            println!("  - {}: {} available (in stock: {}, reserved: {})",
-                product.title, item.available(), item.in_stock, item.reserved);
+            println!(
+                "  - {}: {} available (in stock: {}, reserved: {})",
+                product.title,
+                item.available(),
+                item.in_stock,
+                item.reserved
+            );
         }
     }
 

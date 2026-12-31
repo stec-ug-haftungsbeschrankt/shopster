@@ -1,19 +1,20 @@
 //! Shopping basket management for customers.
 
-use uuid::Uuid;
 use chrono::{Duration, NaiveDateTime, Utc};
 use diesel_async::AsyncConnection;
+use uuid::Uuid;
 
 use crate::TenantDb;
-use crate::{postgresql::dbbasket::DbBasket, error::ShopsterError};
 use crate::postgresql::dbbasket::DbBasketProduct;
+use crate::validation::{invalid, validate_quantity};
+use crate::{error::ShopsterError, postgresql::dbbasket::DbBasket};
 
 /// A product within a shopping basket.
 #[derive(Clone)]
 pub struct BasketProduct {
     pub id: i64,
     pub product_id: i64,
-    pub quantity: i64
+    pub quantity: i64,
 }
 
 impl From<&DbBasketProduct> for BasketProduct {
@@ -21,7 +22,7 @@ impl From<&DbBasketProduct> for BasketProduct {
         BasketProduct {
             id: db_basket_product.id,
             product_id: db_basket_product.product_id,
-            quantity: db_basket_product.quantity
+            quantity: db_basket_product.quantity,
         }
     }
 }
@@ -31,7 +32,7 @@ pub struct Basket {
     pub id: Uuid,
     pub products: Vec<BasketProduct>,
     pub created_at: NaiveDateTime,
-    pub updated_at: Option<NaiveDateTime>
+    pub updated_at: Option<NaiveDateTime>,
 }
 
 impl From<&DbBasket> for Basket {
@@ -40,7 +41,7 @@ impl From<&DbBasket> for Basket {
             id: db_basket.id,
             products: Vec::new(),
             created_at: db_basket.created_at,
-            updated_at: db_basket.updated_at
+            updated_at: db_basket.updated_at,
         }
     }
 }
@@ -59,12 +60,12 @@ impl From<&Basket> for DbBasket {
 pub struct BasketProductWithDetails {
     pub basket_product_id: i64,
     pub quantity: i64,
-    pub product: crate::products::Product
+    pub product: crate::products::Product,
 }
 
 /// Handler for shopping basket operations.
 pub struct Baskets {
-    tenant: TenantDb
+    tenant: TenantDb,
 }
 
 impl Baskets {
@@ -103,53 +104,76 @@ impl Baskets {
         Ok(deleted_baskets > 0)
     }
 
-    pub async fn add_product_to_basket(&self, basket_id: Uuid, product_id: i64, quantity: i64) -> Result<i64, ShopsterError> {
-        if quantity <= 0 {
-            return Err(ShopsterError::InvalidOperationError(
-                "Quantity must be positive".to_string(),
-            ));
-        }
-        let items = DbBasketProduct::get_basket_items(&self.tenant, basket_id).await?;
+    /// Puts a product into the basket and returns the id of the position.
+    ///
+    /// A basket has one position per product: if the product is already in the basket its
+    /// quantity is **replaced** by `quantity`, not added to it. `quantity` must be 1 to
+    /// [`MAX_ITEM_QUANTITY`](crate::MAX_ITEM_QUANTITY).
+    pub async fn add_product_to_basket(
+        &self,
+        basket_id: Uuid,
+        product_id: i64,
+        quantity: i64,
+    ) -> Result<i64, ShopsterError> {
+        validate_quantity(quantity)?;
+        let pool = self.tenant.pool().await?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let id = if let Some(mut item) = items.into_iter().find(|x| x.product_id == product_id) {
-            item.quantity = quantity;
-            let updated_item = DbBasketProduct::update_basket_item(&self.tenant, item.id, item).await?;
-            updated_item.id
-        } else {
-            let basket_product = DbBasketProduct { id: 0, product_id, quantity, basket_id };
-            let new_item = DbBasketProduct::create_basket_item(&self.tenant, basket_product).await?;
-            new_item.id
-        };
-
-        DbBasket::touch(&self.tenant, basket_id).await?;
-        Ok(id)
+        conn.transaction(async |conn| {
+            let basket_product = DbBasketProduct {
+                id: 0,
+                product_id,
+                quantity,
+                basket_id,
+            };
+            let item = DbBasketProduct::upsert_basket_item_conn(conn, basket_product).await?;
+            DbBasket::touch_conn(conn, basket_id).await?;
+            Ok(item.id)
+        })
+        .await
     }
 
-    pub async fn update_product_quantity(&self, basket_id: Uuid, basket_product_id: i64, quantity: i64) -> Result<BasketProduct, ShopsterError> {
-        if quantity <= 0 {
-            return Err(ShopsterError::InvalidOperationError(
-                "Quantity must be positive".to_string(),
-            ));
-        }
-        let basket_product = DbBasketProduct::find_basket_item(&self.tenant, basket_product_id).await?;
+    pub async fn update_product_quantity(
+        &self,
+        basket_id: Uuid,
+        basket_product_id: i64,
+        quantity: i64,
+    ) -> Result<BasketProduct, ShopsterError> {
+        validate_quantity(quantity)?;
+        let basket_product =
+            DbBasketProduct::find_basket_item(&self.tenant, basket_product_id).await?;
 
         if basket_product.basket_id != basket_id {
-            return Err(ShopsterError::InvalidOperationError("Produkt gehört nicht zu diesem Warenkorb".to_string()));
+            return Err(ShopsterError::InvalidOperationError(
+                "Produkt gehört nicht zu diesem Warenkorb".to_string(),
+            ));
         }
 
         let mut updated_product = basket_product;
         updated_product.quantity = quantity;
 
-        let result = DbBasketProduct::update_basket_item(&self.tenant, basket_product_id, updated_product).await?;
+        let result =
+            DbBasketProduct::update_basket_item(&self.tenant, basket_product_id, updated_product)
+                .await?;
         DbBasket::touch(&self.tenant, basket_id).await?;
         Ok(BasketProduct::from(&result))
     }
 
-    pub async fn remove_product_from_basket(&self, basket_id: Uuid, basket_product_id: i64) -> Result<bool, ShopsterError> {
-        let basket_product = DbBasketProduct::find_basket_item(&self.tenant, basket_product_id).await?;
+    pub async fn remove_product_from_basket(
+        &self,
+        basket_id: Uuid,
+        basket_product_id: i64,
+    ) -> Result<bool, ShopsterError> {
+        let basket_product =
+            DbBasketProduct::find_basket_item(&self.tenant, basket_product_id).await?;
 
         if basket_product.basket_id != basket_id {
-            return Err(ShopsterError::InvalidOperationError("Produkt gehört nicht zu diesem Warenkorb".to_string()));
+            return Err(ShopsterError::InvalidOperationError(
+                "Produkt gehört nicht zu diesem Warenkorb".to_string(),
+            ));
         }
 
         let result = DbBasketProduct::delete_basket_item(&self.tenant, basket_product_id).await?;
@@ -157,13 +181,19 @@ impl Baskets {
         Ok(result > 0)
     }
 
-    pub async fn get_products_from_basket(&self, basket_id: Uuid) -> Result<Vec<BasketProduct>, ShopsterError> {
+    pub async fn get_products_from_basket(
+        &self,
+        basket_id: Uuid,
+    ) -> Result<Vec<BasketProduct>, ShopsterError> {
         let db_items = DbBasketProduct::get_basket_items(&self.tenant, basket_id).await?;
         let items = db_items.iter().map(BasketProduct::from).collect();
         Ok(items)
     }
 
-    pub async fn get_products_with_details(&self, basket_id: Uuid) -> Result<Vec<BasketProductWithDetails>, ShopsterError> {
+    pub async fn get_products_with_details(
+        &self,
+        basket_id: Uuid,
+    ) -> Result<Vec<BasketProductWithDetails>, ShopsterError> {
         let basket_products = DbBasketProduct::get_basket_items(&self.tenant, basket_id).await?;
         let mut result = Vec::new();
 
@@ -175,7 +205,7 @@ impl Baskets {
             result.push(BasketProductWithDetails {
                 basket_product_id: basket_product.id,
                 quantity: basket_product.quantity,
-                product
+                product,
             });
         }
 
@@ -188,7 +218,10 @@ impl Baskets {
         Ok(result > 0)
     }
 
-    pub async fn calculate_basket_total(&self, basket_id: Uuid) -> Result<(i64, String), ShopsterError> {
+    pub async fn calculate_basket_total(
+        &self,
+        basket_id: Uuid,
+    ) -> Result<(i64, String), ShopsterError> {
         let products_with_details = self.get_products_with_details(basket_id).await?;
 
         if products_with_details.is_empty() {
@@ -221,7 +254,11 @@ impl Baskets {
                     first_currency, price.currency
                 )));
             }
-            total += price.amount * bp.quantity;
+            total = price
+                .amount
+                .checked_mul(bp.quantity)
+                .and_then(|line| total.checked_add(line))
+                .ok_or_else(|| invalid("Basket total is too large"))?;
         }
 
         Ok((total, first_currency))
@@ -236,45 +273,63 @@ impl Baskets {
         DbBasket::delete_older_than(&self.tenant, cutoff).await
     }
 
-    pub async fn merge_baskets(&self, source_basket_id: Uuid, target_basket_id: Uuid) -> Result<(), ShopsterError> {
+    /// Moves all positions of the source basket into the target basket and deletes the
+    /// source. Quantities of products that are in both baskets are added up.
+    ///
+    /// Fails without changing anything if both ids are the same, if one of the baskets does
+    /// not exist, or if a sum exceeds [`MAX_ITEM_QUANTITY`](crate::MAX_ITEM_QUANTITY).
+    pub async fn merge_baskets(
+        &self,
+        source_basket_id: Uuid,
+        target_basket_id: Uuid,
+    ) -> Result<(), ShopsterError> {
+        if source_basket_id == target_basket_id {
+            return Err(invalid("A basket cannot be merged into itself"));
+        }
         let pool = self.tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         conn.transaction(async |conn| {
-            let source_products = DbBasketProduct::get_basket_items_conn(conn, source_basket_id).await?;
-            let target_products = DbBasketProduct::get_basket_items_conn(conn, target_basket_id).await?;
+            // Lock in a fixed order so that opposite merges cannot deadlock.
+            let mut ids = [source_basket_id, target_basket_id];
+            ids.sort();
+            for id in ids {
+                DbBasket::lock_conn(conn, id).await?;
+            }
+
+            let source_products =
+                DbBasketProduct::get_basket_items_conn(conn, source_basket_id).await?;
+            let target_products =
+                DbBasketProduct::get_basket_items_conn(conn, target_basket_id).await?;
 
             for source_product in source_products {
-                let existing_product = target_products.iter()
-                    .find(|p| p.product_id == source_product.product_id);
+                let present = target_products
+                    .iter()
+                    .find(|p| p.product_id == source_product.product_id)
+                    .map_or(0, |p| p.quantity);
+                let quantity = present
+                    .checked_add(source_product.quantity)
+                    .ok_or_else(|| invalid("Quantity is too large"))?;
+                validate_quantity(quantity)?;
 
-                match existing_product {
-                    Some(product) => {
-                        let new_quantity = product.quantity + source_product.quantity;
-                        let updated = DbBasketProduct {
-                            id: product.id,
-                            product_id: product.product_id,
-                            quantity: new_quantity,
-                            basket_id: target_basket_id,
-                        };
-                        DbBasketProduct::update_basket_item_conn(conn, product.id, updated).await?;
-                    },
-                    None => {
-                        let new_item = DbBasketProduct {
-                            id: 0,
-                            product_id: source_product.product_id,
-                            quantity: source_product.quantity,
-                            basket_id: target_basket_id,
-                        };
-                        DbBasketProduct::create_basket_item_conn(conn, new_item).await?;
-                    }
-                }
+                let item = DbBasketProduct {
+                    id: 0,
+                    product_id: source_product.product_id,
+                    quantity,
+                    basket_id: target_basket_id,
+                };
+                DbBasketProduct::upsert_basket_item_conn(conn, item).await?;
             }
 
             DbBasketProduct::delete_all_basket_items_conn(conn, source_basket_id).await?;
             DbBasket::delete_conn(conn, source_basket_id).await?;
+            DbBasket::touch_conn(conn, target_basket_id).await?;
 
             Ok(())
-        }).await
+        })
+        .await
     }
 }

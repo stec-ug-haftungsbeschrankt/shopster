@@ -1,6 +1,6 @@
 //! Shopping cart and basket workflow example.
 
-use stec_shopster::{Shopster, DatabaseSelector, products::Product, products::Price};
+use stec_shopster::{DatabaseSelector, Shopster, products::Price, products::Product};
 use stec_tenet::Tenet;
 
 #[tokio::main]
@@ -11,7 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shopster_db = "postgres://postgres:postgres@localhost/shopster_db";
 
     let tenet = Tenet::new(tenet_db.to_string());
-    let mut db_selector = DatabaseSelector::new(tenet);
+    let db_selector = DatabaseSelector::new(tenet);
     let tenant_id = db_selector.add_default(shopster_db.to_string()).await?;
 
     let shopster = Shopster::new(db_selector);
@@ -39,17 +39,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let created_product = products.insert(&product).await?;
-    println!("Product created: {} (ID: {})", created_product.title, created_product.id);
+    println!(
+        "Product created: {} (ID: {})",
+        created_product.title, created_product.id
+    );
 
     println!("\n=== Creating Shopping Basket ===");
     let basket_id = baskets.add_basket().await?;
     println!("Basket created: {}", basket_id);
 
     println!("\n=== Adding Products to Basket ===");
-    let _item_id = baskets.add_product_to_basket(basket_id, created_product.id, 1).await?;
+    let _item_id = baskets
+        .add_product_to_basket(basket_id, created_product.id, 1)
+        .await?;
     println!("Added 1x {} to basket", created_product.title);
 
-    let _ = baskets.add_product_to_basket(basket_id, created_product.id, 2).await?;
+    let _ = baskets
+        .add_product_to_basket(basket_id, created_product.id, 2)
+        .await?;
     println!("Updated quantity to 2");
 
     println!("\n=== Basket Contents ===");
@@ -60,10 +67,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== Products with Details ===");
     let basket_with_details = baskets.get_products_with_details(basket_id).await?;
     for item in &basket_with_details {
-        println!("  - {} x{}: ${}",
+        println!(
+            "  - {} x{}: ${}",
             item.product.title,
             item.quantity,
-            item.product.price.as_ref().map(|p| p.amount as f64 / 100.0).unwrap_or(0.0)
+            item.product
+                .price
+                .as_ref()
+                .map(|p| p.amount as f64 / 100.0)
+                .unwrap_or(0.0)
         );
     }
 
@@ -74,7 +86,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("\n=== Merging Baskets ===");
     let basket2_id = baskets.add_basket().await?;
-    let _ = baskets.add_product_to_basket(basket2_id, created_product.id, 1).await?;
+    let _ = baskets
+        .add_product_to_basket(basket2_id, created_product.id, 1)
+        .await?;
     println!("Created second basket with 1 item");
 
     baskets.merge_baskets(basket2_id, basket_id).await?;
@@ -82,7 +96,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let merged_basket = baskets.get_basket(basket_id).await?;
     let (total_merged, _) = baskets.calculate_basket_total(basket_id).await?;
-    println!("Merged basket total items: {}", merged_basket.products.len());
+    println!(
+        "Merged basket total items: {}",
+        merged_basket.products.len()
+    );
     println!("Merged basket total: ${}", total_merged as f64 / 100.0);
 
     Ok(())

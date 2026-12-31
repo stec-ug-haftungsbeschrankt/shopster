@@ -2,11 +2,11 @@
 
 use crate::TenantDb;
 use chrono::{NaiveDateTime, Utc};
-use serde_derive::{Deserialize, Serialize};
-use uuid::Uuid;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ShopsterError;
 use crate::postgresql::dbwarehouse::DbWarehouse;
+use crate::validation::validate_non_negative;
 
 /// A unit of inventory for a product.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +68,15 @@ impl From<&WarehouseItem> for DbWarehouse {
     }
 }
 
+fn validate_item(item: &WarehouseItem) -> Result<(), ShopsterError> {
+    validate_non_negative(item.in_stock, "Stock")?;
+    validate_non_negative(item.reserved, "Reserved stock")?;
+    if let Some(threshold) = item.low_stock_threshold {
+        validate_non_negative(threshold, "Low stock threshold")?;
+    }
+    Ok(())
+}
+
 /// Handler for warehouse and inventory management.
 pub struct Warehouse {
     tenant: TenantDb,
@@ -110,14 +119,25 @@ impl Warehouse {
     }
 
     pub async fn insert(&self, item: &WarehouseItem) -> Result<WarehouseItem, ShopsterError> {
+        validate_item(item)?;
         let db_item = DbWarehouse::from(item);
         let created_item = DbWarehouse::create(&self.tenant, db_item).await?;
         Ok(WarehouseItem::from(&created_item))
     }
 
-    pub async fn update_by_product_id(&self, product_id: i64, item: &WarehouseItem) -> Result<WarehouseItem, ShopsterError> {
+    /// Sets `in_stock` and `low_stock_threshold` (`None` clears it) of a product.
+    ///
+    /// The other fields of `item` are ignored: `reserved` is only changed by orders and
+    /// [`Warehouse::apply_reserved_delta`], so a stale item cannot undo a reservation.
+    pub async fn update_by_product_id(
+        &self,
+        product_id: i64,
+        item: &WarehouseItem,
+    ) -> Result<WarehouseItem, ShopsterError> {
+        validate_item(item)?;
         let db_item = DbWarehouse::from(item);
-        let updated_item = DbWarehouse::update_by_product_id(&self.tenant, product_id, db_item).await?;
+        let updated_item =
+            DbWarehouse::update_by_product_id(&self.tenant, product_id, db_item).await?;
         Ok(WarehouseItem::from(&updated_item))
     }
 
@@ -129,12 +149,19 @@ impl Warehouse {
     /// Returns warehouse items where `available() <= effective_threshold`.
     ///
     /// The effective threshold per item is `low_stock_threshold.unwrap_or(default_threshold)`.
-    pub async fn get_low_stock(&self, default_threshold: i64) -> Result<Vec<WarehouseItem>, ShopsterError> {
+    pub async fn get_low_stock(
+        &self,
+        default_threshold: i64,
+    ) -> Result<Vec<WarehouseItem>, ShopsterError> {
         let db_items = DbWarehouse::get_low_stock(&self.tenant, default_threshold).await?;
         Ok(db_items.iter().map(WarehouseItem::from).collect())
     }
 
-    pub async fn apply_reserved_delta(&self, product_id: i64, delta: i64) -> Result<WarehouseItem, ShopsterError> {
+    pub async fn apply_reserved_delta(
+        &self,
+        product_id: i64,
+        delta: i64,
+    ) -> Result<WarehouseItem, ShopsterError> {
         let db_item = DbWarehouse::apply_reserved_delta(&self.tenant, product_id, delta).await?;
         Ok(WarehouseItem::from(&db_item))
     }
