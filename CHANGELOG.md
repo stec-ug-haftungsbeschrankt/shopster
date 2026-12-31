@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - The README examples compile. ([#93](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/93))
 
 ### Security
+- Updated `serde_json` and `url` to fix the advisories reported by `cargo audit`; yanked `serde` and `pin-project-lite` releases were replaced. ([#110](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/110))
 - Logs contain only host, port and database of a connection string. ([#103](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/103))
 - Publishing runs only for version tags, in its own job, with pinned actions and without `--allow-dirty`. ([#63](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/63), [#90](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/90))
 - Pooled connections support TLS and verify the server certificate and host name (they used `NoTls` before). ([#74](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/74))
