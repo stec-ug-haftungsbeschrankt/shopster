@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::postgres_image;
 use std::sync::Arc;
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
@@ -11,7 +12,6 @@ use stec_shopster::rustls::pki_types::pem::PemObject;
 use stec_shopster::rustls::{ClientConfig, RootCertStore};
 use stec_shopster::{DatabaseSelector, Shopster};
 use stec_tenet::Tenet;
-use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
 
 const ENABLE_TLS: &str = r#"#!/bin/sh
@@ -43,7 +43,7 @@ async fn pool_connects_to_a_hostssl_only_server_and_verifies_the_certificate() {
         .signed_by(&server_key, &issuer)
         .unwrap();
 
-    let node = Postgres::default()
+    let node = postgres_image()
         .with_copy_to("/certs/server.crt", server_cert.pem().into_bytes())
         .with_copy_to("/certs/server.key", server_key.serialize_pem().into_bytes())
         .with_copy_to(

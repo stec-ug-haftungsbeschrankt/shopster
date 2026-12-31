@@ -1,64 +1,80 @@
 // Every test binary uses only some of these helpers.
 #![allow(dead_code)]
 
+use diesel::prelude::*;
+use diesel::sql_query;
 use stec_tenet::{EncryptionKey, Tenet};
 use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::ContainerAsync;
+use testcontainers_modules::testcontainers::core::Mount;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
-use tokio::sync::OnceCell;
+use testcontainers_modules::testcontainers::{ContainerAsync, ContainerRequest, ImageExt};
 use uuid::Uuid;
 
-/// Holds the two Postgres containers (tenet + shopster) shared by every test
-/// in this binary. Started once on first use and kept alive for the lifetime
-/// of the process; individual tests get isolation via a fresh tenant/database
-/// inside these containers rather than a container of their own.
-struct SharedContainers {
-    tenet_connection_string: String,
-    shopster_host_port: u16,
-    _tenet_node: ContainerAsync<Postgres>,
-    _shopster_node: ContainerAsync<Postgres>,
+/// Keep in sync with `image` in tests/start-postgres.sh.
+const POSTGRES_TAG: &str = "16-alpine";
+
+/// Set by the nextest setup script, which starts one server for the whole run.
+const SERVER_URL_VARIABLE: &str = "SHOPSTER_TEST_POSTGRES_URL";
+
+/// The PostgreSQL image of all test containers. The data directory is a tmpfs, so
+/// that no anonymous volume is left behind.
+pub fn postgres_image() -> ContainerRequest<Postgres> {
+    Postgres::default()
+        .with_tag(POSTGRES_TAG)
+        .with_mount(Mount::tmpfs_mount("/var/lib/postgresql/data"))
 }
 
-static SHARED_CONTAINERS: OnceCell<SharedContainers> = OnceCell::const_new();
+/// The server a test runs against. Tests get isolation through databases of their
+/// own on it, not through a server of their own.
+struct Server {
+    url: String,
+    /// Only without the setup script (`cargo test`). Dropping it removes the
+    /// container, so it must live as long as the test and never in a `static`.
+    _container: Option<ContainerAsync<Postgres>>,
+}
 
-async fn shared_containers() -> &'static SharedContainers {
-    SHARED_CONTAINERS
-        .get_or_init(|| async {
-            let tenet_node = Postgres::default()
-                .start()
-                .await
-                .expect("Unable to create tenet container");
-            let tenet_connection_string = format!(
-                "postgres://postgres:postgres@127.0.0.1:{}/postgres",
-                tenet_node.get_host_port_ipv4(5432).await.unwrap()
-            );
-
-            let shopster_node = Postgres::default()
-                .start()
-                .await
-                .expect("Unable to create shopster container");
-            let shopster_host_port = shopster_node.get_host_port_ipv4(5432).await.unwrap();
-
-            SharedContainers {
-                tenet_connection_string,
-                shopster_host_port,
-                _tenet_node: tenet_node,
-                _shopster_node: shopster_node,
-            }
-        })
+async fn server() -> Server {
+    if let Ok(url) = std::env::var(SERVER_URL_VARIABLE) {
+        return Server {
+            url,
+            _container: None,
+        };
+    }
+    let container = postgres_image()
+        .start()
         .await
+        .expect("Unable to create Postgres container");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    Server {
+        url: format!("postgres://postgres:postgres@127.0.0.1:{port}"),
+        _container: Some(container),
+    }
 }
 
-fn unique_shopster_database_url(host_port: u16) -> String {
-    format!(
-        "postgres://postgres:postgres@127.0.0.1:{}/stec_shopster_test_{}",
-        host_port,
-        Uuid::new_v4().simple()
-    )
+impl Server {
+    /// Creates an empty Tenet database for one test.
+    fn create_tenet_database(&self) -> String {
+        let name = format!("stec_tenet_test_{}", Uuid::new_v4().simple());
+        let mut admin = PgConnection::establish(&format!("{}/postgres", self.url))
+            .expect("Unable to connect to the test server");
+        sql_query(format!("CREATE DATABASE \"{name}\""))
+            .execute(&mut admin)
+            .expect("Unable to create tenet database");
+        format!("{}/{name}", self.url)
+    }
+
+    /// A database that does not exist yet; Shopster creates it on first access.
+    fn unique_shopster_database_url(&self) -> String {
+        format!(
+            "{}/stec_shopster_test_{}",
+            self.url,
+            Uuid::new_v4().simple()
+        )
+    }
 }
 
-/// The key all tests use. Tenants of one test binary share a Tenet database, so every
-/// `Tenet` must be able to read the connection strings the others stored.
+/// The key all tests use, so that several `Tenet` instances on one database can read
+/// each other's connection strings.
 pub fn tenet_key() -> EncryptionKey {
     EncryptionKey::new([7; 32])
 }
@@ -74,14 +90,10 @@ where
     F: FnOnce(String, String) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let shared = shared_containers().await;
-    let shopster_connection_string = unique_shopster_database_url(shared.shopster_host_port);
+    let server = server().await;
+    let shopster_connection_string = server.unique_shopster_database_url();
 
-    test_code(
-        shared.tenet_connection_string.clone(),
-        shopster_connection_string,
-    )
-    .await;
+    test_code(server.create_tenet_database(), shopster_connection_string).await;
 }
 
 pub async fn test_harness_two_tenants<F, Fut>(test_code: F)
@@ -89,12 +101,12 @@ where
     F: FnOnce(String, String, String) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let shared = shared_containers().await;
-    let shopster_connection_string1 = unique_shopster_database_url(shared.shopster_host_port);
-    let shopster_connection_string2 = unique_shopster_database_url(shared.shopster_host_port);
+    let server = server().await;
+    let shopster_connection_string1 = server.unique_shopster_database_url();
+    let shopster_connection_string2 = server.unique_shopster_database_url();
 
     test_code(
-        shared.tenet_connection_string.clone(),
+        server.create_tenet_database(),
         shopster_connection_string1,
         shopster_connection_string2,
     )
