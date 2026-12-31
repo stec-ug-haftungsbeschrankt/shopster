@@ -4,10 +4,12 @@
 //! `docker ps` to verify Docker is available
 //! `cargo test --test integration_test` to run these tests
 
+mod common;
+
 use stec_shopster::{
     DatabaseSelector, Shopster, orders::Order, orders::OrderStatus, orders::PaymentStatus,
 };
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
 use uuid::Uuid;
 
 use testcontainers_modules::postgres::Postgres;
@@ -49,7 +51,7 @@ where
 async fn tenant_not_found_test() {
     test_harness(
         |tenet_connection_string, _shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let database_selector = DatabaseSelector::new(tenet);
             let tenant = database_selector
                 .get_storage_for_tenant(Uuid::new_v4())
@@ -65,13 +67,14 @@ async fn tenant_not_found_test() {
 async fn settings_get_all() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("settings_get_all_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -88,11 +91,11 @@ async fn settings_get_all() {
 async fn order_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
-            let tenant = tenet.create_tenant("order_test".to_string()).unwrap();
+            let tenant = tenet.create_tenant("order_test".to_string()).await.unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);

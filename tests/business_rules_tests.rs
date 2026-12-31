@@ -9,19 +9,21 @@ use stec_shopster::orders::{Order, OrderItemPrice, OrderItemSnapshot, OrderStatu
 use stec_shopster::products::{Price, Product, ProductSearchParams};
 use stec_shopster::warehouse::WarehouseItem;
 use stec_shopster::{DatabaseSelector, MAX_ITEM_QUANTITY, Shopster};
-use stec_tenet::encryption_modes::EncryptionModes;
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
+use stec_tenet::password_hash_algorithm::PasswordHashAlgorithm;
 use uuid::Uuid;
 
 use crate::common::test_harness;
 
 async fn shop(tenet_url: String, shop_url: String) -> (Shopster, Uuid) {
-    let tenet = Tenet::new(tenet_url);
+    let tenet = common::tenet(tenet_url).await;
     let tenant = tenet
         .create_tenant(format!("rules_{}", Uuid::new_v4().simple()))
+        .await
         .unwrap();
     tenant
         .add_storage(&Storage::new_postgresql_database(shop_url, tenant.id))
+        .await
         .unwrap();
     (Shopster::new(DatabaseSelector::new(tenet)), tenant.id)
 }
@@ -129,7 +131,7 @@ fn customer(email: &str, password: &str) -> Customer {
         id: Uuid::new_v4(),
         email: email.to_string(),
         email_verified: false,
-        encryption_mode: EncryptionModes::Argon2,
+        encryption_mode: PasswordHashAlgorithm::Argon2,
         password: password.to_string(),
         full_name: "Test Person".to_string(),
         created_at: Utc::now().naive_utc(),

@@ -5,7 +5,7 @@ use chrono::Utc;
 use stec_shopster::products::{Price, Product};
 use stec_shopster::warehouse::WarehouseItem;
 use stec_shopster::{DatabaseSelector, Shopster};
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
 
 fn make_product(article_number: &str, gtin: &str) -> Product {
     Product {
@@ -32,12 +32,13 @@ fn make_product(article_number: &str, gtin: &str) -> Product {
 async fn warehouse_get_all_empty_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_get_all_empty".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -55,12 +56,13 @@ async fn warehouse_get_all_empty_test() {
 async fn warehouse_insert_and_get_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_insert_get".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -99,12 +101,13 @@ async fn warehouse_insert_and_get_test() {
 async fn warehouse_get_by_product_id_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_get_by_product".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -143,12 +146,13 @@ async fn warehouse_get_by_product_id_test() {
 async fn warehouse_apply_reserved_delta_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_reserved_delta".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -202,10 +206,13 @@ async fn warehouse_apply_reserved_delta_test() {
 async fn warehouse_update_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("warehouse_update".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("warehouse_update".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -250,10 +257,13 @@ async fn warehouse_update_test() {
 async fn warehouse_remove_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("warehouse_remove".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("warehouse_remove".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -292,12 +302,13 @@ async fn warehouse_remove_test() {
 async fn warehouse_get_all_with_details_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_get_all_details".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -341,12 +352,13 @@ async fn warehouse_get_all_with_details_test() {
 async fn warehouse_get_low_stock_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_low_stock".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -421,12 +433,13 @@ async fn warehouse_get_low_stock_test() {
 async fn warehouse_low_stock_threshold_overrides_default_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("warehouse_low_stock_custom".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);

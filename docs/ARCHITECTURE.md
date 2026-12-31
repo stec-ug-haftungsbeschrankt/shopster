@@ -36,7 +36,7 @@ Shopster is a multi-tenant e-commerce database layer written in Rust. It impleme
 │  │  Diesel ORM operations, SQL queries                  │  │
 │  │  - DbCustomer, DbProduct, DbOrder, etc.              │  │
 │  │  - Tenant-aware database access                      │  │
-│  │  - Connection pooling via r2d2                       │  │
+│  │  - Connection pooling via bb8                       │  │
 │  └──────────────────────────────────────────────────────┘  │
 └──────────────────────────┬──────────────────────────────────┘
                            │
@@ -45,7 +45,7 @@ Shopster is a multi-tenant e-commerce database layer written in Rust. It impleme
 │  ┌──────────────────────────────────────────────────────┐  │
 │  │  PostgreSQL Database                                 │  │
 │  │  Tenet (multi-tenant service)                        │  │
-│  │  r2d2 Connection Pool                                │  │
+│  │  bb8 Connection Pool                                │  │
 │  │  Diesel ORM                                          │  │
 │  └──────────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────────────┘
@@ -71,7 +71,7 @@ let orders = shopster.orders(tenant_id)?;
   - Per-tenant connection pool cache
   - Automatic database creation and migration
 
-- **Connection Pooling**: Each tenant has its own r2d2 connection pool
+- **Connection Pooling**: Each tenant has its own bb8 connection pool
   - Connections are lazily created on first access
   - Reduces overhead for single-tenant deployments
   - Enables efficient multi-tenant scaling
@@ -327,14 +327,18 @@ Databases are created on-demand with automatic migrations on first tenant access
 Shopster depends on `stec_tenet` for:
 - Tenant metadata and configuration
 - Tenant discovery by ID
-- Storage connection strings
+- Storage connection strings, stored encrypted by Tenet
+
+Tenet's API is asynchronous and uses its own connection pool. The application creates the `Tenet` with an
+encryption key and hands it to `DatabaseSelector::new`. An unknown tenant is reported as
+`ShopsterError::TenantNotFoundError`, every other Tenet failure as `ShopsterError::TenetError`.
 
 ### PostgreSQL
 - All data persisted to PostgreSQL
 - Diesel ORM for type-safe queries
 - Migrations embedded in binary
 
-### r2d2
+### bb8
 - Connection pooling
 - Per-tenant pool isolation
 - Automatic connection lifecycle management
@@ -356,7 +360,7 @@ Potential enhancements based on FIXME comments:
 ### Connection Pooling
 - Single connection pool per tenant
 - Lazy initialization on first access
-- Configurable pool size (defaults to r2d2 settings)
+- Configurable pool size (defaults to bb8 settings)
 
 ### Query Optimization
 - Use Diesel's query builder for parameterized queries

@@ -16,10 +16,12 @@
 //!
 //! ```no_run
 //! use stec_shopster::{DatabaseSelector, Shopster};
-//! use stec_tenet::Tenet;
+//! use stec_tenet::{EncryptionKey, Tenet};
 //!
 //! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
-//! let tenet = Tenet::new("postgres://localhost/tenet_db".to_string());
+//! // The key Tenet encrypts the storage connection strings with: 64 hex digits.
+//! let key = EncryptionKey::from_hex(&std::env::var("TENET_KEY")?)?;
+//! let tenet = Tenet::try_new_with_key("postgres://localhost/tenet_db".to_string(), key).await?;
 //! let selector = DatabaseSelector::new(tenet);
 //! let tenant_id = selector
 //!     .add_default("postgres://localhost/shopster_db".to_string())
@@ -84,7 +86,7 @@ use log::warn;
 use secrets::SecretKey;
 use std::collections::HashMap;
 use std::sync::Arc;
-use stec_tenet::Tenet;
+use stec_tenet::{Tenet, TenetError};
 use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
 
@@ -197,11 +199,15 @@ impl DatabaseSelector {
             .get_or_try_init(|| async {
                 info!("Initializing Database");
 
-                let tenant = self
-                    .tenants
-                    .get_tenant_by_id(tenant_id)
-                    .ok_or(ShopsterError::TenantNotFoundError)?;
-                let storages = tenant.get_storages();
+                let tenant =
+                    self.tenants
+                        .get_tenant_by_id(tenant_id)
+                        .await
+                        .map_err(|e| match e {
+                            TenetError::NotFoundError => ShopsterError::TenantNotFoundError,
+                            other => other.into(),
+                        })?;
+                let storages = tenant.get_storages().await?;
 
                 if storages.is_empty() {
                     return Err(ShopsterError::TenantStorageNotFound);
