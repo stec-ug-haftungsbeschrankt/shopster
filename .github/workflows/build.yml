@@ -1,29 +1,59 @@
-name: Build artifact and publish to crates.io
+name: Build and test
 
 on:
   push:
     branches: [ "master" ]
   pull_request:
     branches: [ "master" ]
+  # Reused by publish.yml, so a release passes the same checks.
+  workflow_call:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-
+  lint:
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v6
-      - uses: Swatinem/rust-cache@v2
-      - uses: cargo-bins/cargo-binstall@main
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo doc --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      # Keep in sync with `rust-version` in Cargo.toml.
+      - run: rustup toolchain install 1.95 --profile minimal
+      - run: cargo +1.95 check --locked
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: cargo-bins/cargo-binstall@46eed74c0f2c891ab60e3b4b99cc5d3c70f278ca # main
       - name: Install nextest
         run: cargo binstall --no-confirm cargo-nextest
       - name: Build and run tests
-        run: cargo nextest run --verbose
-      - name: Publish to crates.io
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
-        run: cargo publish --allow-dirty
+        run: cargo nextest run --locked --verbose
+      # nextest does not run doctests.
+      - run: cargo test --doc --locked
+
+  audit:
+    runs-on: ubuntu-latest
+    # Reports only, until the known advisories are resolved (issue #110).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: cargo-bins/cargo-binstall@46eed74c0f2c891ab60e3b4b99cc5d3c70f278ca # main
+      - run: cargo binstall --no-confirm cargo-audit
+      - run: cargo audit

@@ -178,6 +178,22 @@ impl DbBasketProduct {
         Ok(db_basket_product)
     }
 
+    /// Inserts a position or, if the basket already holds the product, sets its quantity.
+    pub async fn upsert_basket_item_conn(
+        conn: &mut AsyncPgConnection,
+        basket_product: DbBasketProduct,
+    ) -> Result<Self, ShopsterError> {
+        let insertable = InsertableDbBasketProduct::from(&basket_product);
+        let db_basket_product = diesel::insert_into(basketproducts::table)
+            .values(insertable)
+            .on_conflict((basketproducts::basket_id, basketproducts::product_id))
+            .do_update()
+            .set(basketproducts::quantity.eq(basket_product.quantity))
+            .get_result(conn)
+            .await?;
+        Ok(db_basket_product)
+    }
+
     pub async fn update_basket_item_conn(
         conn: &mut AsyncPgConnection,
         id: i64,
@@ -237,6 +253,19 @@ impl DbBasket {
             .execute(conn)
             .await?;
         Ok(())
+    }
+
+    /// Locks the basket row until the surrounding transaction ends.
+    pub async fn lock_conn(
+        conn: &mut AsyncPgConnection,
+        basket_id: Uuid,
+    ) -> Result<Self, ShopsterError> {
+        let basket = baskets::table
+            .filter(baskets::id.eq(basket_id))
+            .for_update()
+            .first(conn)
+            .await?;
+        Ok(basket)
     }
 
     /// Deletes all baskets (and their products) where the last-activity timestamp is before

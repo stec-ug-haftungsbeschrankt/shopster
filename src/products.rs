@@ -3,11 +3,11 @@
 use crate::TenantDb;
 use crate::error::ShopsterError;
 use crate::postgresql::dbproduct::DbProduct;
+use crate::validation::{self, invalid};
 use chrono::{NaiveDateTime, Utc};
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
-use serde_derive::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::convert::TryFrom;
-use uuid::Uuid;
 
 /// Sort order for product search results.
 #[derive(Debug, Clone, Copy, Default)]
@@ -68,12 +68,8 @@ pub struct Product {
 
 impl From<&DbProduct> for Product {
     fn from(db_product: &DbProduct) -> Self {
-        let additional_images = db_product
-            .additional_images
-            .split('|')
-            .map(String::from)
-            .collect();
-        let tags = db_product.tags.split('|').map(String::from).collect();
+        let additional_images = validation::split_list(&db_product.additional_images);
+        let tags = validation::split_list(&db_product.tags);
 
         Product {
             id: db_product.id,
@@ -100,9 +96,18 @@ impl TryFrom<&Product> for DbProduct {
     type Error = ShopsterError;
 
     fn try_from(product: &Product) -> Result<Self, ShopsterError> {
-        let price = product.price.as_ref().ok_or_else(|| {
-            ShopsterError::InvalidOperationError("Product price is required".to_string())
-        })?;
+        if product.title.trim().is_empty() {
+            return Err(invalid("Product title cannot be empty"));
+        }
+        let price = product
+            .price
+            .as_ref()
+            .ok_or_else(|| invalid("Product price is required"))?;
+        validation::validate_non_negative(price.amount, "Product price")?;
+        validation::validate_currency(&price.currency)?;
+        validation::validate_list_values(&product.tags, "Tags")?;
+        validation::validate_list_values(&product.additional_images, "Images")?;
+        let weight = validation::validate_weight(product.weight)?;
 
         Ok(DbProduct {
             id: product.id,
@@ -116,7 +121,7 @@ impl TryFrom<&Product> for DbProduct {
             tags: product.tags.join("|"),
             title_image: product.image_url.clone(),
             additional_images: product.additional_images.join("|"),
-            weight: product.weight as i32,
+            weight,
             created_at: Utc::now().naive_utc(),
             updated_at: Some(Utc::now().naive_utc()),
         })
@@ -151,11 +156,14 @@ impl Products {
     }
 
     /// Search and filter products with pagination.
+    ///
+    /// The query and the tags are matched literally. `limit` defaults to 50 and is capped
+    /// at [`MAX_PAGE_SIZE`](crate::MAX_PAGE_SIZE).
     pub async fn search(
         &self,
         params: ProductSearchParams,
     ) -> Result<PagedResult<Product>, ShopsterError> {
-        let limit = if params.limit <= 0 { 50 } else { params.limit };
+        let limit = validation::clamp_limit(params.limit);
         let offset = if params.offset < 0 { 0 } else { params.offset };
 
         let (db_products, total) = DbProduct::search(
@@ -196,19 +204,10 @@ impl Products {
         Ok(db_product.as_ref().map(Product::from))
     }
 
+    /// Creates a product. The title must not be empty, price (required) and weight must not
+    /// be negative, the currency must be a three letter upper case code, and tags and
+    /// images must not contain `|`. [`Products::update`] applies the same rules.
     pub async fn insert(&self, product: &Product) -> Result<Product, ShopsterError> {
-        if product.title.trim().is_empty() {
-            return Err(ShopsterError::InvalidOperationError(
-                "Product title cannot be empty".to_string(),
-            ));
-        }
-        if let Some(price) = &product.price {
-            if price.amount < 0 {
-                return Err(ShopsterError::InvalidOperationError(
-                    "Product price cannot be negative".to_string(),
-                ));
-            }
-        }
         let db_product = DbProduct::try_from(product)?;
         let created_product = DbProduct::create(&self.tenant, db_product)
             .await
@@ -218,19 +217,8 @@ impl Products {
         Ok(reply)
     }
 
+    /// Overwrites a product. `created_at` is kept.
     pub async fn update(&self, product: &Product) -> Result<Product, ShopsterError> {
-        if product.title.trim().is_empty() {
-            return Err(ShopsterError::InvalidOperationError(
-                "Product title cannot be empty".to_string(),
-            ));
-        }
-        if let Some(price) = &product.price {
-            if price.amount < 0 {
-                return Err(ShopsterError::InvalidOperationError(
-                    "Product price cannot be negative".to_string(),
-                ));
-            }
-        }
         let db_product = DbProduct::try_from(product)?;
         let updated_product = DbProduct::update(&self.tenant, product.id, db_product)
             .await

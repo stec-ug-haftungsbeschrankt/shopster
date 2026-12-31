@@ -20,157 +20,181 @@ Shopster is a Rust-based database abstraction layer designed for e-commerce syst
 
 ## Quick Start
 
+The crate is called `stec_shopster` and its API is async.
+
 ### Basic Example
 
-```rust
-use shopster::{Shopster, DatabaseSelector};
+```rust,no_run
+use stec_shopster::{DatabaseSelector, Shopster};
 use stec_tenet::Tenet;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tenant management
     let tenet = Tenet::new("postgres://localhost/tenet_db".to_string());
 
-    // Create a database selector
-    let mut db_selector = DatabaseSelector::new(tenet);
-
-    // Add default database
-    let tenant_id = db_selector.add_default(
-        "postgres://localhost/shopster_db".to_string()
-    )?;
+    // Create a database selector and add the default database
+    let selector = DatabaseSelector::new(tenet);
+    let tenant_id = selector
+        .add_default("postgres://localhost/shopster_db".to_string())
+        .await?;
 
     // Initialize Shopster
-    let shopster = Shopster::new(database_selector);
+    let shopster = Shopster::new(selector);
 
     // Access modules
-    let customers = shopster.customers(tenant_id)?;
-    let products = shopster.products(tenant_id)?;
-    let baskets = shopster.baskets(tenant_id)?;
-    
+    let _customers = shopster.customers(tenant_id)?;
+    let _products = shopster.products(tenant_id)?;
+    let _baskets = shopster.baskets(tenant_id)?;
     Ok(())
 }
 ```
 
 ### Customer Management
 
-```rust
-use shopster::customers::Customer;
+```rust,no_run
+use stec_shopster::Shopster;
+use stec_shopster::customers::Customer;
 use stec_tenet::encryption_modes::EncryptionModes;
 use uuid::Uuid;
-use std::str::FromStr;
 
-let customers = shopster.customers(tenant_id)?;
+async fn customer_example(shopster: &Shopster, tenant_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
+    let customers = shopster.customers(tenant_id)?;
 
-// Create a new customer
-let customer = Customer {
-    id: Uuid::new_v4(),
-    email: "user@example.com".to_string(),
-    email_verified: false,
-    encryption_mode: EncryptionModes::from_str("Argon2")?,
-    password: "secure_password".to_string(),
-    full_name: "John Doe".to_string(),
-    created_at: chrono::Utc::now().naive_utc(),
-    updated_at: None,
-};
+    // Create a new customer. The password needs 8 to 128 characters.
+    let customer = Customer {
+        id: Uuid::new_v4(),
+        email: "user@example.com".to_string(),
+        email_verified: false,
+        encryption_mode: EncryptionModes::Argon2,
+        password: "secure_password".to_string(),
+        full_name: "John Doe".to_string(),
+        created_at: chrono::Utc::now().naive_utc(),
+        updated_at: None,
+    };
+    let _created = customers.insert(&customer).await?;
 
-let created = customers.insert(&customer)?;
+    // Authenticate (e-mail addresses are not case sensitive)
+    let _authenticated = customers
+        .verify_email_password("User@Example.com".to_string(), "secure_password")
+        .await?;
 
-// Authenticate
-let authenticated = customers.verify_email_password(
-    "user@example.com".to_string(),
-    "secure_password"
-)?;
-
-// Search
-let results = customers.search_customers("John")?;
+    // Search
+    let _results = customers.search_customers("john").await?;
+    Ok(())
+}
 ```
 
 ### Shopping Cart Operations
 
-```rust
-let baskets = shopster.baskets(tenant_id)?;
+```rust,no_run
+use stec_shopster::Shopster;
+use stec_shopster::error::ShopsterError;
+use uuid::Uuid;
 
-// Create a basket
-let basket_id = baskets.add_basket()?;
+async fn basket_example(shopster: &Shopster, tenant_id: Uuid, product_id: i64) -> Result<(), ShopsterError> {
+    let baskets = shopster.baskets(tenant_id)?;
+    let basket_id = baskets.add_basket().await?;
 
-// Add products to basket
-baskets.add_product_to_basket(basket_id, product_id, quantity)?;
+    // One position per product: adding it again replaces the quantity.
+    baskets.add_product_to_basket(basket_id, product_id, 2).await?;
 
-// Get basket with full details
-let products_detail = baskets.get_products_with_details(basket_id)?;
-for item in products_detail {
-    println!("{}: {}", item.product.title, item.quantity);
+    for item in baskets.get_products_with_details(basket_id).await? {
+        println!("{}: {}", item.product.title, item.quantity);
+    }
+
+    let (total_cents, currency) = baskets.calculate_basket_total(basket_id).await?;
+    println!("Total: {currency} {}", total_cents as f64 / 100.0);
+    Ok(())
 }
-
-// Calculate total
-let (total_cents, currency) = baskets.calculate_basket_total(basket_id)?;
-println!("Total: {}{}", currency, total_cents as f64 / 100.0);
 ```
 
 ### Product Management
 
-```rust
-use shopster::products::{Product, Price};
+```rust,no_run
+use stec_shopster::Shopster;
+use stec_shopster::error::ShopsterError;
+use stec_shopster::products::{Price, Product};
+use uuid::Uuid;
 
-let products = shopster.products(tenant_id)?;
+async fn product_example(shopster: &Shopster, tenant_id: Uuid) -> Result<(), ShopsterError> {
+    let products = shopster.products(tenant_id)?;
 
-// Create a product
-let product = Product {
-    id: 0,
-    article_number: "SKU-001".to_string(),
-    gtin: "1234567890123".to_string(),
-    title: "Laptop".to_string(),
-    short_description: "High-performance laptop".to_string(),
-    description: "Full spec laptop".to_string(),
-    tags: vec!["electronics".to_string(), "computers".to_string()],
-    image_url: "https://example.com/laptop.jpg".to_string(),
-    additional_images: vec![],
-    price: Some(Price {
-        amount: 99900, // $999.00
-        currency: "USD".to_string(),
-    }),
-    weight: 2000,
-    created_at: chrono::Utc::now().naive_utc(),
-    updated_at: None,
-};
+    let product = Product {
+        id: 0,
+        article_number: "SKU-001".to_string(),
+        gtin: "1234567890123".to_string(),
+        title: "Laptop".to_string(),
+        short_description: "High-performance laptop".to_string(),
+        description: "Full spec laptop".to_string(),
+        tags: vec!["electronics".to_string(), "computers".to_string()],
+        image_url: "https://example.com/laptop.jpg".to_string(),
+        additional_images: vec![],
+        price: Some(Price {
+            amount: 99900, // 999.00 USD
+            currency: "USD".to_string(),
+        }),
+        weight: 2000,
+        created_at: chrono::Utc::now().naive_utc(),
+        updated_at: None,
+    };
+    let created = products.insert(&product).await?;
 
-let created = products.insert(&product)?;
+    let _all = products.get_all().await?;
 
-// Get all products
-let all = products.get_all()?;
-
-// Get specific product
-let specific = products.get(product_id)?;
-
-// Update product
-let mut updated = specific;
-updated.price = Some(Price { amount: 89900, currency: "USD".to_string() });
-products.update(&updated)?;
+    let mut updated = products.get(created.id).await?;
+    updated.price = Some(Price { amount: 89900, currency: "USD".to_string() });
+    products.update(&updated).await?;
+    Ok(())
+}
 ```
 
 ### Inventory Management
 
-```rust
-use shopster::warehouse::WarehouseItem;
+```rust,no_run
+use stec_shopster::Shopster;
+use stec_shopster::error::ShopsterError;
+use stec_shopster::warehouse::WarehouseItem;
+use uuid::Uuid;
 
-let warehouse = shopster.warehouse(tenant_id)?;
+async fn warehouse_example(shopster: &Shopster, tenant_id: Uuid) -> Result<(), ShopsterError> {
+    let warehouse = shopster.warehouse(tenant_id)?;
 
-// Add inventory
-let item = WarehouseItem {
-    id: 0,
-    product_id: 42,
-    in_stock: 100,
-    reserved: 10,
-    created_at: chrono::Utc::now().naive_utc(),
-    updated_at: None,
-};
+    let item = WarehouseItem {
+        id: 0,
+        product_id: 42,
+        in_stock: 100,
+        reserved: 10,
+        low_stock_threshold: Some(5),
+        created_at: chrono::Utc::now().naive_utc(),
+        updated_at: None,
+    };
+    let created = warehouse.insert(&item).await?;
+    println!("Available: {}", created.available()); // 90
 
-let created = warehouse.insert(&item)?;
-println!("Available: {}", created.available()); // Will print 90
+    for item in warehouse.get_all().await? {
+        println!("Product {}: {} available", item.product_id, item.available());
+    }
+    Ok(())
+}
+```
 
-// Check inventory
-let all_items = warehouse.get_all()?;
-for item in all_items {
-    println!("Product {}: {} available", item.product_id, item.available());
+### Coupons
+
+```rust,no_run
+use stec_shopster::Shopster;
+use stec_shopster::error::ShopsterError;
+use uuid::Uuid;
+
+async fn coupon_example(shopster: &Shopster, tenant_id: Uuid) -> Result<(), ShopsterError> {
+    let coupons = shopster.coupons(tenant_id)?;
+
+    // 10 % off, usable 100 times. Codes are not case sensitive.
+    coupons.insert("SUMMER".to_string(), Some(10), None, None, None, None, Some(100)).await?;
+
+    // `validate` only checks, `redeem` atomically counts one use.
+    let _coupon = coupons.redeem("summer").await?;
+    Ok(())
 }
 ```
 
@@ -221,7 +245,7 @@ See `docs/ARCHITECTURE.md` for detailed architecture documentation.
 
 ## Prerequisites
 
-- Rust (latest stable version)
+- Rust 1.95 or newer
 - Docker (for running tests)
 - PostgreSQL 12+
 
@@ -238,7 +262,7 @@ stec_shopster = "0.8"
 
 Create a `.env` file in the project root:
 
-```
+```text
 DATABASE_URL=postgres://user:password@localhost/shopster_db
 TENET_DATABASE_URL=postgres://user:password@localhost/tenet_db
 RUST_LOG=info
@@ -250,15 +274,20 @@ RUST_LOG=info
   encrypted at rest with AES-256-GCM. Supply a 32-byte key from your own secret store when you
   build the selector; the key is never written to the tenant database:
 
-  ```rust
+  ```rust,no_run
   use stec_shopster::secrets::SecretKey;
+  use stec_shopster::{DatabaseSelector, Shopster};
 
-  let key = SecretKey::from_hex(&std::env::var("SHOPSTER_SECRET_KEY")?)?; // openssl rand -hex 32
-  let selector = DatabaseSelector::new(tenet).with_secret_key(key);
-  let shopster = Shopster::new(selector);
+  async fn secrets_example(tenet: stec_tenet::Tenet, tenant_id: uuid::Uuid) -> Result<(), Box<dyn std::error::Error>> {
+      let key = SecretKey::from_hex(&std::env::var("SHOPSTER_SECRET_KEY")?)?; // openssl rand -hex 32
+      let selector = DatabaseSelector::new(tenet).with_secret_key(key);
+      let shopster = Shopster::new(selector);
 
-  shopster.settings(tenant_id)?.set_secret("stripe_webhook_secret", "whsec_...").await?;
-  let secret = shopster.settings(tenant_id)?.get_secret("stripe_webhook_secret").await?;
+      let settings = shopster.settings(tenant_id)?;
+      settings.set_secret("stripe_webhook_secret", "whsec_...").await?;
+      let _secret = settings.get_secret("stripe_webhook_secret").await?;
+      Ok(())
+  }
   ```
 
   Secrets are not returned by `Settings::get_all`, and `Setting::value` is empty for them. When
@@ -270,7 +299,7 @@ RUST_LOG=info
 - **Tenant databases**: a failed `CREATE DATABASE` or migration makes `get_storage_for_tenant`
   return an error (and is retried on the next call) instead of silently running on a broken
   schema. Database names must consist of letters, digits, `_` and `-` (max. 63 characters).
-  Connection strings are redacted in logs.
+  Only host, port and database name of a connection string are logged.
 - Never commit `.env`; copy `.env.example` instead.
 
 ### TLS
@@ -278,7 +307,7 @@ RUST_LOG=info
 Pooled connections verify the server certificate and host name whenever TLS is used, against
 the system trust store plus `sslrootcert=<pem file>` from the connection string:
 
-```
+```text
 postgres://user:password@db.example.com/shop?sslmode=verify-full&sslrootcert=/etc/shopster/ca.pem
 ```
 
@@ -289,13 +318,31 @@ certificates pass a `rustls::ClientConfig` to `DatabaseSelector::with_tls_config
 
 ## Orders and stock
 
+- A new order needs the status `New`, both addresses and at least one item with a quantity of
+  1 to 1,000,000, a non-negative price and one common currency. Prices are stored as passed
+  in; they are not compared with the product catalog.
 - Inserting an order reserves stock and fails with `InsufficientStock` if not enough units are
   unreserved. Every sellable product needs a warehouse entry.
 - `ReadyToShip -> Shipping` books the goods out (`in_stock` and `reserved` go down).
   Cancelling before that releases the reservation; returns after shipping are booked
   explicitly in the warehouse.
 - `Orders::update` never writes payment or discount fields. Use `update_payment_status` and
-  `set_payment_reference`.
+  `set_payment_reference`. The items of an order cannot be changed.
+- Payment status changes: `Pending` to `Paid` or `Failed`, `Failed` to `Pending` or `Paid`,
+  `Paid` to `Refunded`. Repeating the current status does nothing.
+- Only `New` or `Cancelled` orders with payment `Pending` or `Failed` can be deleted.
+
+## Input rules
+
+| Input | Rule |
+| --- | --- |
+| E-mail | stored trimmed and in lower case, unique |
+| Password | 8 to 128 characters (when it is set, not at login) |
+| Product | title and price required; price and weight not negative; currency like `EUR` |
+| Tags, images | must not contain `\|` |
+| Stock | not negative; `update_by_product_id` never changes `reserved` |
+| Coupon | exactly one of percent (0 to 100) or amount (with currency); `max_uses` positive |
+| Pagination | pages start at 1, at most 200 rows per call, 50 by default |
 
 ## Database Setup
 
@@ -321,6 +368,7 @@ cargo install cargo-nextest --locked
 Run tests:
 ```bash
 cargo nextest run
+cargo test --doc
 ```
 
 Generate test coverage:
@@ -343,10 +391,15 @@ cargo doc --open
 
 All Shopster operations require a `tenant_id`:
 
-```rust
-let customers = shopster.customers(tenant_id)?;
-let baskets = shopster.baskets(tenant_id)?;
-let orders = shopster.orders(tenant_id)?;
+```rust,no_run
+use stec_shopster::{Shopster, error::ShopsterError};
+
+fn handlers(shopster: &Shopster, tenant_id: uuid::Uuid) -> Result<(), ShopsterError> {
+    let _customers = shopster.customers(tenant_id)?;
+    let _baskets = shopster.baskets(tenant_id)?;
+    let _orders = shopster.orders(tenant_id)?;
+    Ok(())
+}
 ```
 
 ### Error Handling
@@ -354,19 +407,33 @@ let orders = shopster.orders(tenant_id)?;
 Shopster uses `ShopsterError` enum for all operations:
 
 ```rust
-match customers.get(customer_id) {
-    Ok(customer) => println!("Found: {}", customer.email),
-    Err(e) => eprintln!("Error: {}", e),
+use stec_shopster::customers::Customers;
+
+async fn show_customer(customers: &Customers, customer_id: uuid::Uuid) {
+    match customers.get(customer_id).await {
+        Ok(customer) => println!("Found: {}", customer.email),
+        Err(e) => eprintln!("Error: {}", e),
+    }
 }
 ```
 
 ### Connection Pooling
 
-Shopster automatically manages connection pooling through r2d2. Connections are acquired per operation and returned to the pool automatically.
+Shopster automatically manages connection pooling through bb8. Connections are acquired per operation and returned to the pool automatically.
 
 ## CI/CD
 
-This project uses GitHub Actions. Workflows are defined in `.github/workflows/` and run automatically on push and pull requests.
+This project uses GitHub Actions. `build.yml` checks format, clippy, documentation, the minimum
+Rust version, tests and `cargo audit` on pushes and pull requests.
+
+### Releasing
+
+`publish.yml` publishes to crates.io when a version tag is pushed. The tag must match the version
+in `Cargo.toml`, and `CHANGELOG.md` needs a matching section:
+
+```bash
+git tag v0.8.0 && git push origin v0.8.0
+```
 
 ## Contributing
 
@@ -379,4 +446,4 @@ Contributions are welcome! Please ensure:
 
 ## License
 
-GPL-3.0-or-later
+GPL-3.0-or-later, see [LICENSE](LICENSE). Security issues: see [SECURITY.md](SECURITY.md).

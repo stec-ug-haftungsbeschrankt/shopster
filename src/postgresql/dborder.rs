@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, Utc};
 use diesel::deserialize::{self, FromSql, FromSqlRow};
 use diesel::expression::AsExpression;
 use diesel::pg::{Pg, PgValue};
@@ -182,7 +182,7 @@ pub struct DbOrder {
 /// The columns [`crate::orders::Orders::update`] may change. Payment and discount fields
 /// and `created_at` are deliberately absent, so a stale `Order` cannot overwrite them.
 #[derive(Debug, AsChangeset)]
-#[diesel(table_name = orders)]
+#[diesel(table_name = orders, treat_none_as_null = true)]
 pub struct DbOrderChangeset {
     pub customer_id: Option<Uuid>,
     pub status: DbOrderStatus,
@@ -402,7 +402,7 @@ impl DbOrder {
         };
 
         let items: Vec<DbOrder> = base
-            .order(orders::created_at.desc())
+            .order((orders::created_at.desc(), orders::id.desc()))
             .limit(limit)
             .offset(offset)
             .load(&mut conn)
@@ -554,21 +554,18 @@ impl DbOrder {
         Ok(db_order)
     }
 
-    pub async fn update_payment_status(
-        tenant: &TenantDb,
+    pub async fn update_payment_status_conn(
+        conn: &mut AsyncPgConnection,
         id: i64,
         payment_status: DbPaymentStatus,
     ) -> Result<Self, ShopsterError> {
-        let pool = tenant.pool().await?;
-        let mut conn = pool
-            .get()
-            .await
-            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-
         let db_order = diesel::update(orders::table)
             .filter(orders::id.eq(id))
-            .set(orders::payment_status.eq(payment_status))
-            .get_result(&mut conn)
+            .set((
+                orders::payment_status.eq(payment_status),
+                orders::updated_at.eq(Some(Utc::now().naive_utc())),
+            ))
+            .get_result(conn)
             .await?;
         Ok(db_order)
     }

@@ -13,6 +13,9 @@ use uuid::Uuid;
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
+use stec_shopster::orders::{OrderItemPrice, OrderItemSnapshot};
+use stec_shopster::warehouse::WarehouseItem;
+
 async fn test_harness<F, Fut>(test_code: F)
 where
     F: FnOnce(String, String) -> Fut,
@@ -47,7 +50,7 @@ async fn tenant_not_found_test() {
     test_harness(
         |tenet_connection_string, _shopster_connection_string| async move {
             let tenet = Tenet::new(tenet_connection_string);
-            let mut database_selector = DatabaseSelector::new(tenet);
+            let database_selector = DatabaseSelector::new(tenet);
             let tenant = database_selector
                 .get_storage_for_tenant(Uuid::new_v4())
                 .await;
@@ -94,6 +97,22 @@ async fn order_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            let stock = WarehouseItem {
+                id: 0,
+                product_id: 1,
+                in_stock: 10,
+                reserved: 0,
+                low_stock_threshold: None,
+                created_at: Default::default(),
+                updated_at: None,
+            };
+            shopster
+                .warehouse(tenant.id)
+                .unwrap()
+                .insert(&stock)
+                .await
+                .unwrap();
+
             let orders = shopster.orders(tenant.id).unwrap();
             let new_order = Order {
                 id: 0,
@@ -101,7 +120,24 @@ async fn order_test() {
                 status: OrderStatus::New,
                 delivery_address: "Duffy Duck, Duck road 22, 44444 Duckhousen".to_string(),
                 billing_address: "Duffy Duck, Duck road 22, 44444 Duckhousen".to_string(),
-                items: Vec::new(),
+                items: vec![OrderItemSnapshot {
+                    id: 0,
+                    product_id: 1,
+                    quantity: 1,
+                    article_number: "A-1".to_string(),
+                    gtin: String::new(),
+                    title: "Duck Food".to_string(),
+                    short_description: String::new(),
+                    description: String::new(),
+                    tags: Vec::new(),
+                    title_image: String::new(),
+                    additional_images: Vec::new(),
+                    price: OrderItemPrice {
+                        amount: 100,
+                        currency: "EUR".to_string(),
+                    },
+                    weight: 100,
+                }],
                 created_at: Default::default(),
                 updated_at: None,
                 payment_reference: None,
@@ -135,8 +171,14 @@ async fn order_test() {
             updated_order.status = OrderStatus::ReadyToShip;
             orders.update(updated_order).await.unwrap();
 
-            let success = orders.remove(all_orders.first().unwrap().id).await.unwrap();
-            assert_eq!(true, success);
+            // Only `New` or `Cancelled` orders may be deleted.
+            let order_id = all_orders.first().unwrap().id;
+            assert!(orders.remove(order_id).await.is_err());
+
+            let mut cancelled = orders.get_by_id(order_id).await.unwrap();
+            cancelled.status = OrderStatus::Cancelled;
+            orders.update(&cancelled).await.unwrap();
+            assert!(orders.remove(order_id).await.unwrap());
         },
     )
     .await;

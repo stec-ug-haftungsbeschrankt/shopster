@@ -2,11 +2,11 @@
 
 use crate::TenantDb;
 use chrono::{NaiveDateTime, Utc};
-use serde_derive::{Deserialize, Serialize};
-use uuid::Uuid;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ShopsterError;
 use crate::postgresql::dbwarehouse::DbWarehouse;
+use crate::validation::validate_non_negative;
 
 /// A unit of inventory for a product.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +68,15 @@ impl From<&WarehouseItem> for DbWarehouse {
     }
 }
 
+fn validate_item(item: &WarehouseItem) -> Result<(), ShopsterError> {
+    validate_non_negative(item.in_stock, "Stock")?;
+    validate_non_negative(item.reserved, "Reserved stock")?;
+    if let Some(threshold) = item.low_stock_threshold {
+        validate_non_negative(threshold, "Low stock threshold")?;
+    }
+    Ok(())
+}
+
 /// Handler for warehouse and inventory management.
 pub struct Warehouse {
     tenant: TenantDb,
@@ -110,16 +119,22 @@ impl Warehouse {
     }
 
     pub async fn insert(&self, item: &WarehouseItem) -> Result<WarehouseItem, ShopsterError> {
+        validate_item(item)?;
         let db_item = DbWarehouse::from(item);
         let created_item = DbWarehouse::create(&self.tenant, db_item).await?;
         Ok(WarehouseItem::from(&created_item))
     }
 
+    /// Sets `in_stock` and `low_stock_threshold` (`None` clears it) of a product.
+    ///
+    /// The other fields of `item` are ignored: `reserved` is only changed by orders and
+    /// [`Warehouse::apply_reserved_delta`], so a stale item cannot undo a reservation.
     pub async fn update_by_product_id(
         &self,
         product_id: i64,
         item: &WarehouseItem,
     ) -> Result<WarehouseItem, ShopsterError> {
+        validate_item(item)?;
         let db_item = DbWarehouse::from(item);
         let updated_item =
             DbWarehouse::update_by_product_id(&self.tenant, product_id, db_item).await?;

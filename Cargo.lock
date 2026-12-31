@@ -2517,7 +2517,6 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "serde",
- "serde_derive",
  "serde_json",
  "simple_logger",
  "stec_tenet",

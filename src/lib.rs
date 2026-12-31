@@ -14,19 +14,20 @@
 //!
 //! ## Quick Start
 //!
-//! ```ignore
-//! use shopster::{Shopster, DatabaseSelector};
+//! ```no_run
+//! use stec_shopster::{DatabaseSelector, Shopster};
 //! use stec_tenet::Tenet;
-//! use uuid::Uuid;
 //!
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
 //! let tenet = Tenet::new("postgres://localhost/tenet_db".to_string());
-//! let mut db_selector = DatabaseSelector::new(tenet);
-//! let tenant_id = db_selector.add_default(
-//!     "postgres://localhost/shopster_db".to_string()
-//! ).await?;
-//! let shopster = Shopster::new(db_selector);
-//! let customers = shopster.customers(tenant_id)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! let selector = DatabaseSelector::new(tenet);
+//! let tenant_id = selector
+//!     .add_default("postgres://localhost/shopster_db".to_string())
+//!     .await?;
+//! let shopster = Shopster::new(selector);
+//! let customers = shopster.customers(tenant_id)?.get_all().await?;
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! ## Architecture Overview
@@ -56,11 +57,13 @@ mod schema;
 pub mod secrets;
 pub mod settings;
 mod tls;
+mod validation;
 pub mod warehouse;
 pub use orders::OrderStatus;
 pub use orders::PaymentStatus;
 /// Re-exported for [`DatabaseSelector::with_tls_config`].
 pub use rustls;
+pub use validation::{MAX_ITEM_QUANTITY, MAX_PAGE_SIZE, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH};
 
 #[doc(hidden)]
 pub use postgresql::dborder::DbOrderStatus;
@@ -108,7 +111,7 @@ type PoolCell = Arc<OnceCell<DbPool>>;
 /// new pools on-demand when a tenant is first accessed.
 ///
 /// The cache map itself is only locked briefly to fetch-or-insert a per-tenant
-/// [`PoolCell`]; the expensive work (tenant lookup, `CREATE DATABASE`, running
+/// `PoolCell`; the expensive work (tenant lookup, `CREATE DATABASE`, running
 /// migrations, building the pool) happens inside that cell's `get_or_try_init`,
 /// so concurrent lookups for *different* tenants don't block each other.
 #[derive(Debug)]
@@ -298,10 +301,14 @@ impl TenantDb {
 ///
 /// # Example
 ///
-/// ```ignore
-/// let shopster = Shopster::new(database_selector);
-/// let customers = shopster.customers(tenant_id)?;
-/// let customer = customers.get(customer_uuid).await?;
+/// ```no_run
+/// # use stec_shopster::{DatabaseSelector, Shopster};
+/// # async fn demo(selector: DatabaseSelector, tenant_id: uuid::Uuid, customer_id: uuid::Uuid)
+/// # -> Result<(), stec_shopster::error::ShopsterError> {
+/// let shopster = Shopster::new(selector);
+/// let customer = shopster.customers(tenant_id)?.get(customer_id).await?;
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Debug, Clone)]
 pub struct Shopster {
@@ -370,3 +377,8 @@ impl Shopster {
         Ok(PaymentAttempts::new(self.tenant_db(tenant_id)))
     }
 }
+
+/// Compiles the examples in the README as part of `cargo test --doc`.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

@@ -5,7 +5,6 @@ use crate::schema::settings;
 use diesel::{self, AsChangeset, Identifiable, Insertable, Queryable, prelude::*};
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(
     Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable, AsChangeset,

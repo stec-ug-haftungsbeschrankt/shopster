@@ -21,7 +21,7 @@ fn make_order(status: OrderStatus) -> Order {
         status,
         delivery_address: "Test Street 1, 12345 Testcity".to_string(),
         billing_address: "Test Street 1, 12345 Testcity".to_string(),
-        items: Vec::new(),
+        items: vec![make_item()],
         created_at: Utc::now().naive_utc(),
         updated_at: None,
         payment_reference: None,
@@ -32,6 +32,46 @@ fn make_order(status: OrderStatus) -> Order {
         contact_email: None,
         contact_name: None,
     }
+}
+
+/// One position of product 1; tests using it call `stock_product_one` first.
+fn make_item() -> OrderItemSnapshot {
+    OrderItemSnapshot {
+        id: 0,
+        product_id: 1,
+        quantity: 1,
+        article_number: "A-1".to_string(),
+        gtin: String::new(),
+        title: "Order Test Product".to_string(),
+        short_description: String::new(),
+        description: String::new(),
+        tags: Vec::new(),
+        title_image: String::new(),
+        additional_images: Vec::new(),
+        price: OrderItemPrice {
+            amount: 100,
+            currency: "EUR".to_string(),
+        },
+        weight: 100,
+    }
+}
+
+async fn stock_product_one(shopster: &Shopster, tenant_id: Uuid) {
+    let item = WarehouseItem {
+        id: 0,
+        product_id: 1,
+        in_stock: 1000,
+        reserved: 0,
+        low_stock_threshold: None,
+        created_at: Utc::now().naive_utc(),
+        updated_at: None,
+    };
+    shopster
+        .warehouse(tenant_id)
+        .unwrap()
+        .insert(&item)
+        .await
+        .unwrap();
 }
 
 fn make_product_with_price(article: &str, gtin: &str, price: i64) -> Product {
@@ -67,6 +107,7 @@ async fn order_insert_and_get_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
             let inserted = orders.insert(&make_order(OrderStatus::New)).await.unwrap();
 
@@ -98,6 +139,7 @@ async fn order_full_lifecycle_transition_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
             let order = orders.insert(&make_order(OrderStatus::New)).await.unwrap();
 
@@ -133,6 +175,7 @@ async fn order_invalid_transition_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
             let order = orders.insert(&make_order(OrderStatus::New)).await.unwrap();
 
@@ -418,6 +461,7 @@ async fn order_missing_address_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
 
             let empty_delivery = Order {
@@ -465,6 +509,7 @@ async fn order_get_by_customer_id_test() {
                 .await
                 .unwrap();
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
             let customer_id = customer.id;
 
@@ -834,6 +879,7 @@ async fn order_cancel_from_each_non_terminal_status_test() {
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
 
             for starting_status in [
@@ -886,6 +932,7 @@ async fn order_cancel_terminal_states_rejected_test() {
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
 
             // Done -> Cancelled must be rejected
@@ -935,6 +982,7 @@ async fn order_payment_status_defaults_to_pending_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
             let inserted = orders.insert(&make_order(OrderStatus::New)).await.unwrap();
 
@@ -958,6 +1006,7 @@ async fn order_update_payment_status_independent_of_fulfillment_test() {
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
 
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
             let inserted = orders.insert(&make_order(OrderStatus::New)).await.unwrap();
 
@@ -1061,11 +1110,14 @@ async fn order_list_filter_by_status_test() {
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
 
             orders.insert(&make_order(OrderStatus::New)).await.unwrap();
             orders.insert(&make_order(OrderStatus::New)).await.unwrap();
-            let done = orders.insert(&make_order(OrderStatus::Done)).await.unwrap();
+            let mut cancelled = orders.insert(&make_order(OrderStatus::New)).await.unwrap();
+            cancelled.status = OrderStatus::Cancelled;
+            let cancelled = orders.update(&cancelled).await.unwrap();
 
             let (new_orders, total) = orders
                 .list(
@@ -1081,10 +1133,10 @@ async fn order_list_filter_by_status_test() {
             assert_eq!(2, total);
             assert_eq!(2, new_orders.len());
 
-            let (done_orders, _) = orders
+            let (cancelled_orders, _) = orders
                 .list(
                     OrderListFilter {
-                        status: Some(OrderStatus::Done),
+                        status: Some(OrderStatus::Cancelled),
                         ..Default::default()
                     },
                     10,
@@ -1092,8 +1144,8 @@ async fn order_list_filter_by_status_test() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(1, done_orders.len());
-            assert_eq!(done.id, done_orders[0].id);
+            assert_eq!(1, cancelled_orders.len());
+            assert_eq!(cancelled.id, cancelled_orders[0].id);
         },
     )
     .await;
@@ -1112,6 +1164,7 @@ async fn order_list_filter_by_payment_status_test() {
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
 
             orders.insert(&make_order(OrderStatus::New)).await.unwrap();
@@ -1166,6 +1219,7 @@ async fn order_list_pagination_test() {
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
+            stock_product_one(&shopster, tenant.id).await;
             let orders = shopster.orders(tenant.id).unwrap();
 
             for _ in 0..5 {

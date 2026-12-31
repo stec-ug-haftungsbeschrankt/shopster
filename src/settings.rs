@@ -6,7 +6,6 @@
 //! [`Settings::set_secret`] to read and write them.
 
 use crate::TenantDb;
-use uuid::Uuid;
 
 use crate::ShopsterError;
 use crate::postgresql::dbsettings::DbSetting;

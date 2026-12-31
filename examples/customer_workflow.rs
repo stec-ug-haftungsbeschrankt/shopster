@@ -12,7 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shopster_db = "postgres://postgres:postgres@localhost/shopster_db";
 
     let tenet = Tenet::new(tenet_db.to_string());
-    let mut db_selector = DatabaseSelector::new(tenet);
+    let db_selector = DatabaseSelector::new(tenet);
     let tenant_id = db_selector.add_default(shopster_db.to_string()).await?;
 
     let shopster = Shopster::new(db_selector);

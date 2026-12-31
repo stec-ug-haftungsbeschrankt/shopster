@@ -3,22 +3,13 @@ use diesel::prelude::*;
 use diesel::{self, Insertable, Queryable};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::ShopsterError;
 use crate::TenantDb;
 use crate::schema::*;
 
 #[derive(
-    Debug,
-    Serialize,
-    Deserialize,
-    Identifiable,
-    PartialEq,
-    Queryable,
-    QueryableByName,
-    Insertable,
-    AsChangeset,
+    Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, QueryableByName, Insertable,
 )]
 #[diesel(table_name = warehouse)]
 pub struct DbWarehouse {
@@ -27,6 +18,15 @@ pub struct DbWarehouse {
     pub in_stock: i64,
     pub reserved: i64,
     pub created_at: NaiveDateTime,
+    pub updated_at: Option<NaiveDateTime>,
+    pub low_stock_threshold: Option<i64>,
+}
+
+/// The columns a manual stock update may change. `reserved` is owned by the order flow.
+#[derive(Debug, AsChangeset)]
+#[diesel(table_name = warehouse, treat_none_as_null = true)]
+pub struct DbWarehouseChangeset {
+    pub in_stock: i64,
     pub updated_at: Option<NaiveDateTime>,
     pub low_stock_threshold: Option<i64>,
 }
@@ -133,7 +133,11 @@ impl DbWarehouse {
 
         let db_item = diesel::update(warehouse::table)
             .filter(warehouse::product_id.eq(product_id))
-            .set(item)
+            .set(DbWarehouseChangeset {
+                in_stock: item.in_stock,
+                updated_at: item.updated_at,
+                low_stock_threshold: item.low_stock_threshold,
+            })
             .get_result(&mut conn)
             .await?;
         Ok(db_item)

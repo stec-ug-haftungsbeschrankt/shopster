@@ -35,7 +35,7 @@ async fn customer_test() {
 
             let customer = customers.insert(&new_customer).await.unwrap();
 
-            let mut all_customers = customers.get_all().await.unwrap();
+            let all_customers = customers.get_all().await.unwrap();
             assert_eq!(1, all_customers.len());
 
             let inserted_customer = all_customers.first().unwrap();
@@ -67,7 +67,7 @@ async fn customer_test() {
                 .remove(all_customers.first().unwrap().id)
                 .await
                 .unwrap();
-            assert_eq!(true, success);
+            assert!(success);
 
             let _ = customer;
         },
@@ -153,13 +153,13 @@ async fn verify_password_test() {
                 .verify_password(created_customer.id, test_password)
                 .await
                 .unwrap();
-            assert_eq!(true, is_valid);
+            assert!(is_valid);
 
             let is_valid = customers
                 .verify_password(created_customer.id, "WrongPassword123")
                 .await
                 .unwrap();
-            assert_eq!(false, is_valid);
+            assert!(!is_valid);
 
             customers.remove(created_customer.id).await.unwrap();
         },
@@ -258,25 +258,25 @@ async fn change_password_test() {
                 .verify_password(created_customer.id, old_password)
                 .await
                 .unwrap();
-            assert_eq!(true, is_valid);
+            assert!(is_valid);
 
             let change_result = customers
                 .change_password(created_customer.id, old_password, new_password)
                 .await
                 .unwrap();
-            assert_eq!(true, change_result);
+            assert!(change_result);
 
             let is_valid = customers
                 .verify_password(created_customer.id, old_password)
                 .await
                 .unwrap();
-            assert_eq!(false, is_valid);
+            assert!(!is_valid);
 
             let is_valid = customers
                 .verify_password(created_customer.id, new_password)
                 .await
                 .unwrap();
-            assert_eq!(true, is_valid);
+            assert!(is_valid);
 
             let change_result = customers
                 .change_password(
@@ -330,25 +330,25 @@ async fn reset_password_test() {
                 .verify_password(created_customer.id, old_password)
                 .await
                 .unwrap();
-            assert_eq!(true, is_valid);
+            assert!(is_valid);
 
             let reset_result = customers
                 .reset_password(test_email.to_string(), reset_password)
                 .await
                 .unwrap();
-            assert_eq!(true, reset_result);
+            assert!(reset_result);
 
             let is_valid = customers
                 .verify_password(created_customer.id, old_password)
                 .await
                 .unwrap();
-            assert_eq!(false, is_valid);
+            assert!(!is_valid);
 
             let is_valid = customers
                 .verify_password(created_customer.id, reset_password)
                 .await
                 .unwrap();
-            assert_eq!(true, is_valid);
+            assert!(is_valid);
 
             let reset_result = customers
                 .reset_password("nonexistent@example.com".to_string(), "AnyPassword")
@@ -396,7 +396,7 @@ async fn request_password_reset_test() {
                 .request_password_reset(test_email.to_string())
                 .await
                 .unwrap();
-            assert_eq!(true, request_result);
+            assert!(request_result);
 
             let request_result = customers
                 .request_password_reset("nonexistent@example.com".to_string())
@@ -438,13 +438,13 @@ async fn verify_email_test() {
             };
 
             let created_customer = customers.insert(&new_customer).await.unwrap();
-            assert_eq!(false, created_customer.email_verified);
+            assert!(!created_customer.email_verified);
 
             let verified_customer = customers.verify_email(created_customer.id).await.unwrap();
-            assert_eq!(true, verified_customer.email_verified);
+            assert!(verified_customer.email_verified);
 
             let retrieved_customer = customers.get(created_customer.id).await.unwrap();
-            assert_eq!(true, retrieved_customer.email_verified);
+            assert!(retrieved_customer.email_verified);
 
             customers.remove(created_customer.id).await.unwrap();
         },
@@ -788,12 +788,12 @@ async fn update_customer_properties_test() {
 
             assert_eq!("updated@example.com", result.email);
             assert_eq!("Updated Full Name", result.full_name);
-            assert_eq!(false, result.email_verified);
+            assert!(!result.email_verified);
 
             let retrieved_customer = customers.get(created_customer.id).await.unwrap();
             assert_eq!("updated@example.com", retrieved_customer.email);
             assert_eq!("Updated Full Name", retrieved_customer.full_name);
-            assert_eq!(false, retrieved_customer.email_verified);
+            assert!(!retrieved_customer.email_verified);
 
             customers.remove(created_customer.id).await.unwrap();
         },
@@ -839,7 +839,7 @@ async fn password_hashing_test() {
                 .verify_password(created_customer.id, plain_password)
                 .await
                 .unwrap();
-            assert_eq!(true, is_valid);
+            assert!(is_valid);
 
             customers.remove(created_customer.id).await.unwrap();
         },

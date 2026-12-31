@@ -162,7 +162,7 @@ async fn remove_product_from_basket_test() {
                 .remove_product_from_basket(basket_id, basket_product_id)
                 .await
                 .unwrap();
-            assert_eq!(true, removal_success);
+            assert!(removal_success);
 
             let basket_products = baskets.get_products_from_basket(basket_id).await.unwrap();
             assert_eq!(0, basket_products.len());
@@ -510,7 +510,7 @@ async fn delete_basket_test() {
             assert!(basket.is_ok());
 
             let delete_result = baskets.delete_basket(basket_id).await.unwrap();
-            assert_eq!(true, delete_result);
+            assert!(delete_result);
 
             let deleted_basket = baskets.get_basket(basket_id).await;
             assert!(deleted_basket.is_err());
@@ -567,7 +567,7 @@ async fn clear_basket_test() {
             assert_eq!(1, products_before.len());
 
             let clear_result = baskets.clear_basket(basket_id).await.unwrap();
-            assert_eq!(true, clear_result);
+            assert!(clear_result);
 
             let products_after = baskets.get_products_from_basket(basket_id).await.unwrap();
             assert_eq!(0, products_after.len());
@@ -794,7 +794,7 @@ async fn multiple_products_in_basket_test() {
                 .remove_product_from_basket(basket_id, sorted_products[1].id)
                 .await
                 .unwrap();
-            assert_eq!(true, remove_result);
+            assert!(remove_result);
 
             let updated_products = baskets.get_products_from_basket(basket_id).await.unwrap();
             assert_eq!(2, updated_products.len());

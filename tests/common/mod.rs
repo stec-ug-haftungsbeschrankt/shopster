@@ -1,3 +1,6 @@
+// Every test binary uses only some of these helpers.
+#![allow(dead_code)]
+
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::ContainerAsync;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;

@@ -1,6 +1,7 @@
 use crate::ShopsterError;
 use crate::TenantDb;
 use crate::schema::*;
+use crate::validation::{clamp_limit, escape_like};
 use argon2::{Config, ThreadMode, Variant, Version};
 use chrono::{NaiveDateTime, Utc};
 use diesel::prelude::*;
@@ -143,7 +144,10 @@ impl DbCustomer {
 
         let customer = diesel::update(customers::table)
             .filter(customers::id.eq(id))
-            .set(profile)
+            .set((
+                profile,
+                customers::updated_at.eq(Some(Utc::now().naive_utc())),
+            ))
             .get_result(&mut conn)
             .await?;
         Ok(customer)
@@ -220,14 +224,15 @@ impl DbCustomer {
             .await
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let like_term = format!("%{}%", search_term);
+        let like_term = format!("%{}%", escape_like(search_term));
 
         let customers = customers::table
             .filter(
                 customers::email
-                    .like(&like_term)
-                    .or(customers::full_name.like(&like_term)),
+                    .ilike(&like_term)
+                    .or(customers::full_name.ilike(&like_term)),
             )
+            .order((customers::created_at.desc(), customers::id))
             .load(&mut conn)
             .await?;
         Ok(customers)
@@ -244,9 +249,11 @@ impl DbCustomer {
             .await
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let offset = (page - 1) * per_page;
+        let per_page = clamp_limit(per_page);
+        let offset = (page.max(1) - 1).saturating_mul(per_page);
 
         let customers = customers::table
+            .order((customers::created_at.desc(), customers::id))
             .offset(offset)
             .limit(per_page)
             .load(&mut conn)

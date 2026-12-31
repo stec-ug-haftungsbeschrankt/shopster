@@ -60,11 +60,11 @@ pub(crate) fn encrypt(
     context: &str,
     plaintext: &str,
 ) -> Result<String, ShopsterError> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key.0));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(key.0));
     let nonce_bytes: [u8; NONCE_LEN] = rand::random();
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce_bytes),
+            &Nonce::from(nonce_bytes),
             Payload {
                 msg: plaintext.as_bytes(),
                 aad: context.as_bytes(),
@@ -99,10 +99,10 @@ pub(crate) fn decrypt(
     }
     let (nonce, ciphertext) = blob.split_at(NONCE_LEN);
 
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key.0));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(key.0));
     let plaintext = cipher
         .decrypt(
-            Nonce::from_slice(nonce),
+            &Nonce::try_from(nonce).map_err(|_| corrupt())?,
             Payload {
                 msg: ciphertext,
                 aad: context.as_bytes(),
@@ -117,7 +117,7 @@ fn encode_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if hex.len() % 2 != 0 || !hex.is_ascii() {
+    if !hex.len().is_multiple_of(2) || !hex.is_ascii() {
         return None;
     }
     (0..hex.len())

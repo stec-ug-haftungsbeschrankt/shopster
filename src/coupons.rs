@@ -2,10 +2,49 @@
 
 use crate::TenantDb;
 use chrono::NaiveDateTime;
-use uuid::Uuid;
 
 use crate::error::ShopsterError;
 use crate::postgresql::dbcoupon::{DbCoupon, InsertableDbCoupon};
+use crate::validation::{invalid, validate_currency};
+use diesel::result::{DatabaseErrorKind, Error as DieselError};
+
+/// Codes are compared and stored trimmed and in upper case.
+fn normalize_code(code: &str) -> String {
+    code.trim().to_uppercase()
+}
+
+fn validate_rules(coupon: &InsertableDbCoupon) -> Result<(), ShopsterError> {
+    if coupon.code.is_empty() {
+        return Err(invalid("Coupon code cannot be empty"));
+    }
+    match (coupon.percent_off, coupon.amount_off) {
+        (Some(percent), None) if (0..=100).contains(&percent) => {}
+        (Some(_), None) => return Err(invalid("percent_off must be between 0 and 100")),
+        (None, Some(amount)) if amount >= 0 => {
+            if coupon.currency.is_none() {
+                return Err(invalid("A fixed amount needs a currency"));
+            }
+        }
+        (None, Some(_)) => return Err(invalid("amount_off cannot be negative")),
+        _ => {
+            return Err(invalid(
+                "Exactly one of percent_off and amount_off must be set",
+            ));
+        }
+    }
+    if let Some(currency) = &coupon.currency {
+        validate_currency(currency)?;
+    }
+    if coupon.max_uses.is_some_and(|max| max <= 0) {
+        return Err(invalid("max_uses must be positive"));
+    }
+    if let (Some(from), Some(until)) = (coupon.valid_from, coupon.valid_until)
+        && from > until
+    {
+        return Err(invalid("valid_from must not be after valid_until"));
+    }
+    Ok(())
+}
 
 /// A discount coupon that can be applied to an order.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,10 +96,16 @@ impl Coupons {
     }
 
     pub async fn find_by_code(&self, code: &str) -> Result<Option<Coupon>, ShopsterError> {
-        let coupon = DbCoupon::find_by_code(&self.tenant, code).await?;
+        let coupon = DbCoupon::find_by_code(&self.tenant, &normalize_code(code)).await?;
         Ok(coupon.map(Coupon::from))
     }
 
+    /// Creates a coupon.
+    ///
+    /// Exactly one of `percent_off` (0 to 100) and `amount_off` (not negative, needs a
+    /// `currency`) must be set, `max_uses` must be positive and `valid_from` must not be
+    /// after `valid_until`. The code is stored trimmed and in upper case.
+    #[allow(clippy::too_many_arguments)] // Grouping them would break the public API.
     pub async fn insert(
         &self,
         code: String,
@@ -72,7 +117,7 @@ impl Coupons {
         max_uses: Option<i32>,
     ) -> Result<Coupon, ShopsterError> {
         let insertable = InsertableDbCoupon {
-            code,
+            code: normalize_code(&code),
             percent_off,
             amount_off,
             currency,
@@ -82,37 +127,64 @@ impl Coupons {
             use_count: 0,
             created_at: chrono::Utc::now().naive_utc(),
         };
-        let db_coupon = DbCoupon::create(&self.tenant, insertable).await?;
+        validate_rules(&insertable)?;
+        let db_coupon = DbCoupon::create(&self.tenant, insertable)
+            .await
+            .map_err(|e| match e {
+                ShopsterError::DatabaseError(DieselError::DatabaseError(
+                    DatabaseErrorKind::UniqueViolation,
+                    _,
+                )) => ShopsterError::ConflictError("Coupon code already exists".to_string()),
+                other => other,
+            })?;
         Ok(Coupon::from(db_coupon))
     }
 
     /// Validates a coupon code and returns it if currently usable.
+    ///
+    /// This only reads. Use [`Coupons::redeem`] to actually use the coupon.
     pub async fn validate(&self, code: &str) -> Result<Option<Coupon>, ShopsterError> {
-        let Some(coupon) = DbCoupon::find_by_code(&self.tenant, code).await? else {
+        let Some(coupon) = DbCoupon::find_by_code(&self.tenant, &normalize_code(code)).await?
+        else {
             return Ok(None);
         };
         let now = chrono::Utc::now().naive_utc();
-        if let Some(valid_from) = coupon.valid_from {
-            if now < valid_from {
-                return Ok(None);
-            }
+        if let Some(valid_from) = coupon.valid_from
+            && now < valid_from
+        {
+            return Ok(None);
         }
-        if let Some(valid_until) = coupon.valid_until {
-            if now > valid_until {
-                return Ok(None);
-            }
+        if let Some(valid_until) = coupon.valid_until
+            && now > valid_until
+        {
+            return Ok(None);
         }
-        if let Some(max_uses) = coupon.max_uses {
-            if coupon.use_count >= max_uses {
-                return Ok(None);
-            }
+        if let Some(max_uses) = coupon.max_uses
+            && coupon.use_count >= max_uses
+        {
+            return Ok(None);
         }
         Ok(Some(Coupon::from(coupon)))
     }
 
+    /// Uses the coupon once. Validity window and `max_uses` are checked in the same
+    /// statement that counts the use, so parallel calls can never exceed the limit.
+    ///
+    /// Returns [`ShopsterError::InvalidOperationError`] if the code is unknown, not yet or
+    /// no longer valid, or used up.
+    pub async fn redeem(&self, code: &str) -> Result<Coupon, ShopsterError> {
+        let db_coupon = DbCoupon::redeem(&self.tenant, &normalize_code(code)).await?;
+        db_coupon
+            .map(Coupon::from)
+            .ok_or_else(|| invalid("Coupon cannot be redeemed"))
+    }
+
+    /// Like [`Coupons::redeem`], but by id.
     pub async fn increment_use_count(&self, coupon_id: i64) -> Result<Coupon, ShopsterError> {
         let db_coupon = DbCoupon::increment_use_count(&self.tenant, coupon_id).await?;
-        Ok(Coupon::from(db_coupon))
+        db_coupon
+            .map(Coupon::from)
+            .ok_or_else(|| invalid("Coupon cannot be redeemed"))
     }
 
     pub async fn delete(&self, coupon_id: i64) -> Result<bool, ShopsterError> {
