@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Updated to Diesel 2.4, diesel-async 0.10 and diesel_migrations 2.4.
+
 ## [0.8.0]
 
 ### Fixed

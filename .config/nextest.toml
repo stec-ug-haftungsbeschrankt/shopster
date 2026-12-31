@@ -1,0 +1,10 @@
+# Integration tests share one PostgreSQL server, started once per run.
+nextest-version = "0.9.98"
+experimental = ["setup-scripts"]
+
+[scripts.setup.postgres]
+command = "sh tests/start-postgres.sh"
+
+[[profile.default.scripts]]
+filter = "kind(test)"
+setup = "postgres"
