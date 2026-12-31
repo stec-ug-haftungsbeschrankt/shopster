@@ -1,6 +1,6 @@
 //! Customer management workflow example.
 
-use stec_shopster::{Shopster, DatabaseSelector, customers::Customer};
+use stec_shopster::{DatabaseSelector, Shopster, customers::Customer};
 use stec_tenet::{Tenet, encryption_modes::EncryptionModes};
 use uuid::Uuid;
 
@@ -31,10 +31,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let created = customers.insert(&new_customer).await?;
-    println!("Customer created: {} ({})", created.full_name, created.email);
+    println!(
+        "Customer created: {} ({})",
+        created.full_name, created.email
+    );
 
     println!("\n=== Customer Authentication ===");
-    match customers.verify_email_password("john.doe@example.com".to_string(), "securepassword123").await {
+    match customers
+        .verify_email_password("john.doe@example.com".to_string(), "securepassword123")
+        .await
+    {
         Ok(customer) => println!("Authentication successful: {}", customer.email),
         Err(e) => println!("Authentication failed: {}", e),
     }
@@ -54,7 +60,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n=== List All Customers ===");
     let all = customers.get_all().await?;
     for customer in all {
-        println!("  - {}: {} (verified: {})", customer.full_name, customer.email, customer.email_verified);
+        println!(
+            "  - {}: {} (verified: {})",
+            customer.full_name, customer.email, customer.email_verified
+        );
     }
 
     Ok(())

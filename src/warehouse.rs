@@ -115,9 +115,14 @@ impl Warehouse {
         Ok(WarehouseItem::from(&created_item))
     }
 
-    pub async fn update_by_product_id(&self, product_id: i64, item: &WarehouseItem) -> Result<WarehouseItem, ShopsterError> {
+    pub async fn update_by_product_id(
+        &self,
+        product_id: i64,
+        item: &WarehouseItem,
+    ) -> Result<WarehouseItem, ShopsterError> {
         let db_item = DbWarehouse::from(item);
-        let updated_item = DbWarehouse::update_by_product_id(&self.tenant, product_id, db_item).await?;
+        let updated_item =
+            DbWarehouse::update_by_product_id(&self.tenant, product_id, db_item).await?;
         Ok(WarehouseItem::from(&updated_item))
     }
 
@@ -129,12 +134,19 @@ impl Warehouse {
     /// Returns warehouse items where `available() <= effective_threshold`.
     ///
     /// The effective threshold per item is `low_stock_threshold.unwrap_or(default_threshold)`.
-    pub async fn get_low_stock(&self, default_threshold: i64) -> Result<Vec<WarehouseItem>, ShopsterError> {
+    pub async fn get_low_stock(
+        &self,
+        default_threshold: i64,
+    ) -> Result<Vec<WarehouseItem>, ShopsterError> {
         let db_items = DbWarehouse::get_low_stock(&self.tenant, default_threshold).await?;
         Ok(db_items.iter().map(WarehouseItem::from).collect())
     }
 
-    pub async fn apply_reserved_delta(&self, product_id: i64, delta: i64) -> Result<WarehouseItem, ShopsterError> {
+    pub async fn apply_reserved_delta(
+        &self,
+        product_id: i64,
+        delta: i64,
+    ) -> Result<WarehouseItem, ShopsterError> {
         let db_item = DbWarehouse::apply_reserved_delta(&self.tenant, product_id, delta).await?;
         Ok(WarehouseItem::from(&db_item))
     }

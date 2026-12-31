@@ -1,6 +1,6 @@
 //! Basic setup example showing how to initialize Shopster.
 
-use stec_shopster::{Shopster, DatabaseSelector};
+use stec_shopster::{DatabaseSelector, Shopster};
 use stec_tenet::Tenet;
 
 #[tokio::main]

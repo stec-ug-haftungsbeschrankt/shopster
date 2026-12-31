@@ -1,14 +1,14 @@
 use diesel::result::ConnectionError;
-use diesel::{Connection, sql_query, RunQueryDsl, PgConnection};
+use diesel::{Connection, PgConnection, RunQueryDsl, sql_query};
 
 use crate::error::ShopsterError;
 
 pub mod dbbasket;
 pub mod dbcoupon;
-pub mod dbpaymentattempt;
 pub mod dbcustomer;
 pub mod dbimage;
 pub mod dborder;
+pub mod dbpaymentattempt;
 pub mod dbproduct;
 pub mod dbsettings;
 pub mod dbtag;
@@ -35,12 +35,16 @@ pub(crate) struct ParsedDatabaseUrl {
 pub(crate) fn validate_database_name(name: &str) -> Result<(), ShopsterError> {
     if name.is_empty() || name.len() > MAX_DATABASE_NAME_LEN {
         return Err(ShopsterError::InvalidOperationError(format!(
-            "Invalid database name: must be 1-{} characters", MAX_DATABASE_NAME_LEN
+            "Invalid database name: must be 1-{} characters",
+            MAX_DATABASE_NAME_LEN
         )));
     }
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         return Err(ShopsterError::InvalidOperationError(
-            "Invalid database name: only letters, digits, '_' and '-' are allowed".to_string()
+            "Invalid database name: only letters, digits, '_' and '-' are allowed".to_string(),
         ));
     }
     Ok(())
@@ -50,20 +54,25 @@ pub(crate) fn validate_database_name(name: &str) -> Result<(), ShopsterError> {
 /// (without the database) and a validated database name. A query string is kept on the
 /// server URL and never leaks into the database name.
 pub(crate) fn parse_database_url(db_url: &str) -> Result<ParsedDatabaseUrl, ShopsterError> {
-    let invalid = |msg: &str| ShopsterError::InvalidOperationError(format!("Invalid database url: {}", msg));
+    let invalid =
+        |msg: &str| ShopsterError::InvalidOperationError(format!("Invalid database url: {}", msg));
 
     let (main, query) = match db_url.split_once('?') {
         Some((main, query)) => (main, Some(query)),
         None => (db_url, None),
     };
 
-    let (scheme, rest) = main.split_once("://").ok_or_else(|| invalid("missing scheme"))?;
+    let (scheme, rest) = main
+        .split_once("://")
+        .ok_or_else(|| invalid("missing scheme"))?;
     if scheme.is_empty() {
         return Err(invalid("missing scheme"));
     }
 
     // The database is the path after the last '/' of the authority part.
-    let (authority, database_name) = rest.rsplit_once('/').ok_or_else(|| invalid("missing database name"))?;
+    let (authority, database_name) = rest
+        .rsplit_once('/')
+        .ok_or_else(|| invalid("missing database name"))?;
     if authority.is_empty() {
         return Err(invalid("missing host"));
     }
@@ -75,7 +84,10 @@ pub(crate) fn parse_database_url(db_url: &str) -> Result<ParsedDatabaseUrl, Shop
         server_url.push_str(query);
     }
 
-    Ok(ParsedDatabaseUrl { server_url, database_name: database_name.to_string() })
+    Ok(ParsedDatabaseUrl {
+        server_url,
+        database_name: database_name.to_string(),
+    })
 }
 
 /// Returns `connection_string` with any password replaced by `***`, safe to log.
@@ -105,7 +117,9 @@ pub(crate) fn redact_connection_string(connection_string: &str) -> String {
             let params: Vec<String> = query
                 .split('&')
                 .map(|param| match param.split_once('=') {
-                    Some((key, _)) if key.eq_ignore_ascii_case("password") => format!("{}=***", key),
+                    Some((key, _)) if key.eq_ignore_ascii_case("password") => {
+                        format!("{}=***", key)
+                    }
                     _ => param.to_string(),
                 })
                 .collect();
@@ -128,7 +142,6 @@ pub(crate) fn redact_connection_string(connection_string: &str) -> String {
 pub struct DatabaseHelper;
 
 impl DatabaseHelper {
-
     /// Creates the database named in the connection string.
     ///
     /// database url format: postgres://user:password@host:port/database
@@ -149,7 +162,11 @@ impl DatabaseHelper {
     pub fn is_database_exists(db_url: &str) -> Result<bool, ShopsterError> {
         match PgConnection::establish(db_url) {
             Ok(_) => Ok(true),
-            Err(ConnectionError::BadConnection(message)) if is_missing_database_message(&message) => Ok(false),
+            Err(ConnectionError::BadConnection(message))
+                if is_missing_database_message(&message) =>
+            {
+                Ok(false)
+            }
             Err(e) => Err(ShopsterError::DatabaseConnectionError(e.to_string())),
         }
     }
@@ -165,7 +182,6 @@ impl DatabaseHelper {
         sql_query(format!("DROP DATABASE \"{}\";", parsed.database_name)).execute(&mut conn)?;
         Ok(())
     }
-
 }
 
 /// libpq reports a missing database as `database "name" does not exist` (SQLSTATE 3D000).
@@ -194,8 +210,19 @@ mod tests {
 
     #[test]
     fn rejects_malformed_urls_without_panicking() {
-        for url in ["", "shop_db", "postgres://", "postgres://host", "postgres:///db", "://h/db", "postgres://h/"] {
-            assert!(parse_database_url(url).is_err(), "{url:?} should be rejected");
+        for url in [
+            "",
+            "shop_db",
+            "postgres://",
+            "postgres://host",
+            "postgres:///db",
+            "://h/db",
+            "postgres://h/",
+        ] {
+            assert!(
+                parse_database_url(url).is_err(),
+                "{url:?} should be rejected"
+            );
         }
     }
 
@@ -210,7 +237,10 @@ mod tests {
             "ünïcode",
             "",
         ] {
-            assert!(validate_database_name(name).is_err(), "{name:?} should be rejected");
+            assert!(
+                validate_database_name(name).is_err(),
+                "{name:?} should be rejected"
+            );
         }
         assert!(parse_database_url("postgres://h/x\"; DROP DATABASE postgres; --").is_err());
         assert!(validate_database_name(&"a".repeat(64)).is_err());
@@ -219,21 +249,34 @@ mod tests {
     #[test]
     fn accepts_reasonable_database_names() {
         for name in ["shop", "stec_shopster_test_1a2b", "tenant-42", "A_b-9"] {
-            assert!(validate_database_name(name).is_ok(), "{name:?} should be accepted");
+            assert!(
+                validate_database_name(name).is_ok(),
+                "{name:?} should be accepted"
+            );
         }
         assert!(validate_database_name(&"a".repeat(63)).is_ok());
     }
 
     #[test]
     fn create_and_drop_reject_invalid_input_before_connecting() {
-        assert!(matches!(DatabaseHelper::create_database("garbage"), Err(ShopsterError::InvalidOperationError(_))));
-        assert!(matches!(DatabaseHelper::drop_database("postgres://h/bad;name"), Err(ShopsterError::InvalidOperationError(_))));
+        assert!(matches!(
+            DatabaseHelper::create_database("garbage"),
+            Err(ShopsterError::InvalidOperationError(_))
+        ));
+        assert!(matches!(
+            DatabaseHelper::drop_database("postgres://h/bad;name"),
+            Err(ShopsterError::InvalidOperationError(_))
+        ));
     }
 
     #[test]
     fn missing_database_is_distinguished_from_missing_role() {
-        assert!(is_missing_database_message("FATAL:  database \"nope\" does not exist\n"));
-        assert!(!is_missing_database_message("FATAL:  role \"nope\" does not exist\n"));
+        assert!(is_missing_database_message(
+            "FATAL:  database \"nope\" does not exist\n"
+        ));
+        assert!(!is_missing_database_message(
+            "FATAL:  role \"nope\" does not exist\n"
+        ));
         assert!(!is_missing_database_message("connection refused"));
     }
 
@@ -263,8 +306,14 @@ mod tests {
 
     #[test]
     fn leaves_urls_without_credentials_untouched() {
-        assert_eq!(redact_connection_string("postgres://localhost/shop"), "postgres://localhost/shop");
-        assert_eq!(redact_connection_string("postgres://user@localhost/shop"), "postgres://user@localhost/shop");
+        assert_eq!(
+            redact_connection_string("postgres://localhost/shop"),
+            "postgres://localhost/shop"
+        );
+        assert_eq!(
+            redact_connection_string("postgres://user@localhost/shop"),
+            "postgres://user@localhost/shop"
+        );
     }
 
     #[test]
@@ -277,7 +326,13 @@ mod tests {
 
     #[test]
     fn redaction_never_panics_on_odd_input() {
-        for input in ["", "://", "postgres://@", "postgres://:@/?&=", "no-url-at-all"] {
+        for input in [
+            "",
+            "://",
+            "postgres://@",
+            "postgres://:@/?&=",
+            "no-url-at-all",
+        ] {
             let _ = redact_connection_string(input);
         }
     }

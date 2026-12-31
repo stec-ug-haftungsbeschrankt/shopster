@@ -32,7 +32,11 @@ impl SecretKey {
     pub fn from_hex(hex: &str) -> Result<Self, ShopsterError> {
         let bytes = decode_hex(hex.trim())
             .filter(|b| b.len() == 32)
-            .ok_or_else(|| ShopsterError::InvalidOperationError("Secret key must be 64 hex characters (32 bytes)".to_string()))?;
+            .ok_or_else(|| {
+                ShopsterError::InvalidOperationError(
+                    "Secret key must be 64 hex characters (32 bytes)".to_string(),
+                )
+            })?;
         let mut key = [0u8; 32];
         key.copy_from_slice(&bytes);
         Ok(SecretKey(key))
@@ -51,11 +55,21 @@ pub(crate) fn is_encrypted(value: &str) -> bool {
 }
 
 /// Encrypts `plaintext`, binding it to `context` (the setting title).
-pub(crate) fn encrypt(key: &SecretKey, context: &str, plaintext: &str) -> Result<String, ShopsterError> {
+pub(crate) fn encrypt(
+    key: &SecretKey,
+    context: &str,
+    plaintext: &str,
+) -> Result<String, ShopsterError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key.0));
     let nonce_bytes: [u8; NONCE_LEN] = rand::random();
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: plaintext.as_bytes(), aad: context.as_bytes() })
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: plaintext.as_bytes(),
+                aad: context.as_bytes(),
+            },
+        )
         .map_err(|_| ShopsterError::InternalError("Encrypting secret failed".to_string()))?;
 
     let mut blob = Vec::with_capacity(NONCE_LEN + ciphertext.len());
@@ -65,10 +79,21 @@ pub(crate) fn encrypt(key: &SecretKey, context: &str, plaintext: &str) -> Result
 }
 
 /// Decrypts a value produced by [`encrypt`] with the same `context`.
-pub(crate) fn decrypt(key: &SecretKey, context: &str, stored: &str) -> Result<String, ShopsterError> {
-    let corrupt = || ShopsterError::InternalError("Stored secret is corrupt or the secret key is wrong".to_string());
+pub(crate) fn decrypt(
+    key: &SecretKey,
+    context: &str,
+    stored: &str,
+) -> Result<String, ShopsterError> {
+    let corrupt = || {
+        ShopsterError::InternalError(
+            "Stored secret is corrupt or the secret key is wrong".to_string(),
+        )
+    };
 
-    let blob = stored.strip_prefix(PREFIX).and_then(decode_hex).ok_or_else(corrupt)?;
+    let blob = stored
+        .strip_prefix(PREFIX)
+        .and_then(decode_hex)
+        .ok_or_else(corrupt)?;
     if blob.len() < NONCE_LEN {
         return Err(corrupt());
     }
@@ -76,7 +101,13 @@ pub(crate) fn decrypt(key: &SecretKey, context: &str, stored: &str) -> Result<St
 
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key.0));
     let plaintext = cipher
-        .decrypt(Nonce::from_slice(nonce), Payload { msg: ciphertext, aad: context.as_bytes() })
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad: context.as_bytes(),
+            },
+        )
         .map_err(|_| corrupt())?;
     String::from_utf8(plaintext).map_err(|_| corrupt())
 }
@@ -108,7 +139,10 @@ mod tests {
         let stored = encrypt(&key(1), "stripe_webhook_secret", "whsec_123").unwrap();
         assert!(is_encrypted(&stored));
         assert!(!stored.contains("whsec_123"));
-        assert_eq!(decrypt(&key(1), "stripe_webhook_secret", &stored).unwrap(), "whsec_123");
+        assert_eq!(
+            decrypt(&key(1), "stripe_webhook_secret", &stored).unwrap(),
+            "whsec_123"
+        );
     }
 
     #[test]
@@ -121,7 +155,10 @@ mod tests {
 
     #[test]
     fn encryption_is_randomised() {
-        assert_ne!(encrypt(&key(1), "t", "same").unwrap(), encrypt(&key(1), "t", "same").unwrap());
+        assert_ne!(
+            encrypt(&key(1), "t", "same").unwrap(),
+            encrypt(&key(1), "t", "same").unwrap()
+        );
     }
 
     #[test]
@@ -142,7 +179,14 @@ mod tests {
         let last = stored.pop().unwrap();
         stored.push(if last == '0' { '1' } else { '0' });
         assert!(decrypt(&key(1), "t", &stored).is_err());
-        for bad in ["", "plaintext", "enc:v1:", "enc:v1:zz", "enc:v1:abc", "enc:v1:00"] {
+        for bad in [
+            "",
+            "plaintext",
+            "enc:v1:",
+            "enc:v1:zz",
+            "enc:v1:abc",
+            "enc:v1:00",
+        ] {
             assert!(decrypt(&key(1), "t", bad).is_err(), "{bad:?}");
         }
     }
@@ -153,6 +197,9 @@ mod tests {
         assert!(SecretKey::from_hex(&hex).is_ok());
         assert!(SecretKey::from_hex("abcd").is_err());
         assert!(SecretKey::from_hex(&"zz".repeat(32)).is_err());
-        assert_eq!(format!("{:?}", SecretKey::from_hex(&hex).unwrap()), "SecretKey(***)");
+        assert_eq!(
+            format!("{:?}", SecretKey::from_hex(&hex).unwrap()),
+            "SecretKey(***)"
+        );
     }
 }

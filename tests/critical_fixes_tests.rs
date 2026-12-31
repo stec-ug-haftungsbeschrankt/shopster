@@ -15,40 +15,56 @@ use crate::common::test_harness;
 
 async fn shop(tenet_url: String, shop_url: String) -> (Shopster, Uuid) {
     let tenet = Tenet::new(tenet_url);
-    let tenant = tenet.create_tenant(format!("critical_{}", Uuid::new_v4().simple())).unwrap();
-    tenant.add_storage(&Storage::new_postgresql_database(shop_url, tenant.id)).unwrap();
+    let tenant = tenet
+        .create_tenant(format!("critical_{}", Uuid::new_v4().simple()))
+        .unwrap();
+    tenant
+        .add_storage(&Storage::new_postgresql_database(shop_url, tenant.id))
+        .unwrap();
     (Shopster::new(DatabaseSelector::new(tenet)), tenant.id)
 }
 
 /// Creates a product and, if `stock` is given, its warehouse entry.
 async fn product(shop: &Shopster, tenant: Uuid, stock: Option<i64>) -> i64 {
     let number = Uuid::new_v4().simple().to_string();
-    let product = shop.products(tenant).unwrap().insert(&Product {
-        id: 0,
-        article_number: number.clone(),
-        gtin: number,
-        title: "Product".to_string(),
-        short_description: "s".to_string(),
-        description: "d".to_string(),
-        tags: Vec::new(),
-        image_url: "i".to_string(),
-        additional_images: Vec::new(),
-        price: Some(Price { amount: 100, currency: "EUR".to_string() }),
-        weight: 1,
-        created_at: Utc::now().naive_utc(),
-        updated_at: None,
-    }).await.unwrap();
-
-    if let Some(in_stock) = stock {
-        shop.warehouse(tenant).unwrap().insert(&WarehouseItem {
+    let product = shop
+        .products(tenant)
+        .unwrap()
+        .insert(&Product {
             id: 0,
-            product_id: product.id,
-            in_stock,
-            reserved: 0,
-            low_stock_threshold: None,
+            article_number: number.clone(),
+            gtin: number,
+            title: "Product".to_string(),
+            short_description: "s".to_string(),
+            description: "d".to_string(),
+            tags: Vec::new(),
+            image_url: "i".to_string(),
+            additional_images: Vec::new(),
+            price: Some(Price {
+                amount: 100,
+                currency: "EUR".to_string(),
+            }),
+            weight: 1,
             created_at: Utc::now().naive_utc(),
             updated_at: None,
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
+
+    if let Some(in_stock) = stock {
+        shop.warehouse(tenant)
+            .unwrap()
+            .insert(&WarehouseItem {
+                id: 0,
+                product_id: product.id,
+                in_stock,
+                reserved: 0,
+                low_stock_threshold: None,
+                created_at: Utc::now().naive_utc(),
+                updated_at: None,
+            })
+            .await
+            .unwrap();
     }
     product.id
 }
@@ -60,21 +76,27 @@ fn order(items: &[(i64, i64)]) -> Order {
         status: OrderStatus::New,
         delivery_address: "Street 1".to_string(),
         billing_address: "Street 1".to_string(),
-        items: items.iter().map(|&(product_id, quantity)| OrderItemSnapshot {
-            id: 0,
-            product_id,
-            quantity,
-            article_number: "a".to_string(),
-            gtin: "g".to_string(),
-            title: "t".to_string(),
-            short_description: "s".to_string(),
-            description: "d".to_string(),
-            tags: Vec::new(),
-            title_image: "i".to_string(),
-            additional_images: Vec::new(),
-            price: OrderItemPrice { amount: 100, currency: "EUR".to_string() },
-            weight: 1,
-        }).collect(),
+        items: items
+            .iter()
+            .map(|&(product_id, quantity)| OrderItemSnapshot {
+                id: 0,
+                product_id,
+                quantity,
+                article_number: "a".to_string(),
+                gtin: "g".to_string(),
+                title: "t".to_string(),
+                short_description: "s".to_string(),
+                description: "d".to_string(),
+                tags: Vec::new(),
+                title_image: "i".to_string(),
+                additional_images: Vec::new(),
+                price: OrderItemPrice {
+                    amount: 100,
+                    currency: "EUR".to_string(),
+                },
+                weight: 1,
+            })
+            .collect(),
         created_at: Utc::now().naive_utc(),
         updated_at: None,
         payment_reference: None,
@@ -88,7 +110,12 @@ fn order(items: &[(i64, i64)]) -> Order {
 }
 
 async fn stock(shop: &Shopster, tenant: Uuid, product_id: i64) -> (i64, i64) {
-    let item = shop.warehouse(tenant).unwrap().get_by_product_id(product_id).await.unwrap();
+    let item = shop
+        .warehouse(tenant)
+        .unwrap()
+        .get_by_product_id(product_id)
+        .await
+        .unwrap();
     (item.in_stock, item.reserved)
 }
 
@@ -113,7 +140,8 @@ async fn shipping_books_stock_out_once_across_the_whole_lifecycle() {
             current = orders.update(&current).await.unwrap();
             assert_eq!(expected, stock(&shop, tenant, id).await, "after {status}");
         }
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -140,9 +168,13 @@ async fn failed_shipping_changes_nothing() {
             orders.update(&current).await,
             Err(ShopsterError::InsufficientStock { available: 2, .. })
         ));
-        assert_eq!(OrderStatus::ReadyToShip, orders.get_by_id(current.id).await.unwrap().status);
+        assert_eq!(
+            OrderStatus::ReadyToShip,
+            orders.get_by_id(current.id).await.unwrap().status
+        );
         assert_eq!((2, 3), stock(&shop, tenant, id).await);
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -160,7 +192,10 @@ async fn overselling_is_rejected_and_stores_nothing() {
             (vec![(999_999, 1)], 999_999, 0),
         ] {
             match orders.insert(&order(&items)).await {
-                Err(ShopsterError::InsufficientStock { product_id, available }) => {
+                Err(ShopsterError::InsufficientStock {
+                    product_id,
+                    available,
+                }) => {
                     assert_eq!((short, left), (product_id, available));
                 }
                 other => panic!("expected InsufficientStock, got {:?}", other.map(|o| o.id)),
@@ -169,8 +204,15 @@ async fn overselling_is_rejected_and_stores_nothing() {
 
         assert!(orders.get_all().await.unwrap().is_empty());
         assert_eq!((10, 0), stock(&shop, tenant, plenty).await);
-        assert!(shop.warehouse(tenant).unwrap().get_by_product_id(unstocked).await.is_err());
-    }).await;
+        assert!(
+            shop.warehouse(tenant)
+                .unwrap()
+                .get_by_product_id(unstocked)
+                .await
+                .is_err()
+        );
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -179,10 +221,12 @@ async fn only_one_of_many_parallel_orders_gets_the_last_item() {
         let (shop, tenant) = shop(tenet_url, shop_url).await;
         let id = product(&shop, tenant, Some(1)).await;
 
-        let tasks: Vec<_> = (0..8).map(|_| {
-            let orders = shop.orders(tenant).unwrap();
-            tokio::spawn(async move { orders.insert(&order(&[(id, 1)])).await.is_ok() })
-        }).collect();
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let orders = shop.orders(tenant).unwrap();
+                tokio::spawn(async move { orders.insert(&order(&[(id, 1)])).await.is_ok() })
+            })
+            .collect();
         let mut accepted = 0;
         for task in tasks {
             accepted += usize::from(task.await.unwrap());
@@ -190,7 +234,8 @@ async fn only_one_of_many_parallel_orders_gets_the_last_item() {
 
         assert_eq!(1, accepted);
         assert_eq!((1, 1), stock(&shop, tenant, id).await);
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -215,7 +260,8 @@ async fn parallel_cancel_and_remove_release_a_reservation_only_once() {
             assert_eq!(1, usize::from(first.is_ok()) + usize::from(second.is_ok()));
             assert_eq!((100, 2), stock(&shop, tenant, id).await);
         }
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -227,8 +273,14 @@ async fn updating_with_a_stale_order_keeps_payment_data() {
         let inserted = orders.insert(&order(&[(id, 1)])).await.unwrap();
         let mut stale = orders.get_by_id(inserted.id).await.unwrap();
 
-        orders.update_payment_status(inserted.id, PaymentStatus::Paid).await.unwrap();
-        let referenced = orders.set_payment_reference(inserted.id, Some("cs_test_1")).await.unwrap();
+        orders
+            .update_payment_status(inserted.id, PaymentStatus::Paid)
+            .await
+            .unwrap();
+        let referenced = orders
+            .set_payment_reference(inserted.id, Some("cs_test_1"))
+            .await
+            .unwrap();
         assert_eq!(Some("cs_test_1"), referenced.payment_reference.as_deref());
 
         stale.delivery_address = "New Street 2".to_string();
@@ -239,7 +291,11 @@ async fn updating_with_a_stale_order_keeps_payment_data() {
         assert_eq!(Some("cs_test_1"), updated.payment_reference.as_deref());
         assert_eq!(referenced.created_at, updated.created_at);
 
-        let cleared = orders.set_payment_reference(inserted.id, None).await.unwrap();
+        let cleared = orders
+            .set_payment_reference(inserted.id, None)
+            .await
+            .unwrap();
         assert_eq!(None, cleared.payment_reference);
-    }).await;
+    })
+    .await;
 }

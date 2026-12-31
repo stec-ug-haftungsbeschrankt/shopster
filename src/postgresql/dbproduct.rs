@@ -1,23 +1,25 @@
+use crate::ShopsterError;
+use crate::TenantDb;
+use crate::products::ProductSort;
+use crate::schema::*;
 use chrono::NaiveDateTime;
-use serde::{Serialize, Deserialize};
-use diesel::{
-    self,
+use diesel::prelude::*;
+use diesel::{self, Insertable, Queryable, QueryableByName};
+use diesel_async::RunQueryDsl;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(
+    Debug,
+    Serialize,
+    Deserialize,
+    Identifiable,
+    PartialEq,
     Queryable,
     QueryableByName,
-    Insertable
-};
-use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
-use uuid::Uuid;
-use crate::products::ProductSort;
-use crate::ShopsterError;
-use crate::schema::*;
-use crate::TenantDb;
-
-
-
-
-#[derive(Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, QueryableByName, Insertable, AsChangeset)]
+    Insertable,
+    AsChangeset,
+)]
 #[diesel(table_name = products)]
 pub struct DbProduct {
     pub id: i64,
@@ -33,7 +35,7 @@ pub struct DbProduct {
     pub currency: String,
     pub weight: i32,
     pub created_at: NaiveDateTime,
-    pub updated_at: Option<NaiveDateTime>
+    pub updated_at: Option<NaiveDateTime>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Insertable)]
@@ -51,7 +53,7 @@ pub struct InsertableDbProduct {
     pub currency: String,
     pub weight: i32,
     pub created_at: NaiveDateTime,
-    pub updated_at: Option<NaiveDateTime>
+    pub updated_at: Option<NaiveDateTime>,
 }
 
 impl From<&DbProduct> for InsertableDbProduct {
@@ -69,33 +71,44 @@ impl From<&DbProduct> for InsertableDbProduct {
             additional_images: product.additional_images.clone(),
             weight: product.weight,
             created_at: product.created_at,
-            updated_at: product.updated_at
+            updated_at: product.updated_at,
         }
     }
 }
 
-
-
 impl DbProduct {
-
-    pub async fn find_by_article_number(tenant: &TenantDb, article_number: &str) -> Result<Option<Self>, ShopsterError> {
+    pub async fn find_by_article_number(
+        tenant: &TenantDb,
+        article_number: &str,
+    ) -> Result<Option<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let product = products::table
             .filter(products::article_number.eq(article_number))
-            .first(&mut conn).await
+            .first(&mut conn)
+            .await
             .optional()?;
         Ok(product)
     }
 
-    pub async fn find_by_gtin(tenant: &TenantDb, gtin: &str) -> Result<Option<Self>, ShopsterError> {
+    pub async fn find_by_gtin(
+        tenant: &TenantDb,
+        gtin: &str,
+    ) -> Result<Option<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let product = products::table
             .filter(products::gtin.eq(gtin))
-            .first(&mut conn).await
+            .first(&mut conn)
+            .await
             .optional()?;
         Ok(product)
     }
@@ -109,7 +122,10 @@ impl DbProduct {
         offset: i64,
     ) -> Result<(Vec<Self>, i64), ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         // Build boxed queries for composable filtering.
         let mut data_q = products::table.into_boxed();
@@ -118,16 +134,18 @@ impl DbProduct {
         if let Some(q) = query {
             let pattern = format!("%{}%", q);
             data_q = data_q.filter(
-                products::title.ilike(pattern.clone())
+                products::title
+                    .ilike(pattern.clone())
                     .or(products::short_description.ilike(pattern.clone()))
                     .or(products::description.ilike(pattern.clone()))
-                    .or(products::article_number.ilike(pattern.clone()))
+                    .or(products::article_number.ilike(pattern.clone())),
             );
             count_q = count_q.filter(
-                products::title.ilike(pattern.clone())
+                products::title
+                    .ilike(pattern.clone())
                     .or(products::short_description.ilike(pattern.clone()))
                     .or(products::description.ilike(pattern.clone()))
-                    .or(products::article_number.ilike(pattern))
+                    .or(products::article_number.ilike(pattern)),
             );
         }
 
@@ -157,17 +175,24 @@ impl DbProduct {
 
     pub async fn find(tenant: &TenantDb, id: i64) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let product = products::table
             .filter(products::id.eq(id))
-            .first(&mut conn).await?;
+            .first(&mut conn)
+            .await?;
         Ok(product)
     }
 
     pub async fn get_all(tenant: &TenantDb) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let products = products::table.load(&mut conn).await?;
         Ok(products)
@@ -175,35 +200,48 @@ impl DbProduct {
 
     pub async fn create(tenant: &TenantDb, product: DbProduct) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let insertable = InsertableDbProduct::from(&product);
         let db_product = diesel::insert_into(products::table)
             .values(insertable)
-            .get_result(&mut conn).await?;
+            .get_result(&mut conn)
+            .await?;
         Ok(db_product)
     }
 
-    pub async fn update(tenant: &TenantDb, id: i64, product: DbProduct) -> Result<Self, ShopsterError> {
+    pub async fn update(
+        tenant: &TenantDb,
+        id: i64,
+        product: DbProduct,
+    ) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let db_product = diesel::update(products::table)
             .filter(products::id.eq(id))
             .set(product)
-            .get_result(&mut conn).await?;
+            .get_result(&mut conn)
+            .await?;
         Ok(db_product)
     }
 
     pub async fn delete(tenant: &TenantDb, id: i64) -> Result<usize, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let res = diesel::delete(
-                products::table
-                    .filter(products::id.eq(id))
-            )
-            .execute(&mut conn).await?;
+        let res = diesel::delete(products::table.filter(products::id.eq(id)))
+            .execute(&mut conn)
+            .await?;
         Ok(res)
     }
 }

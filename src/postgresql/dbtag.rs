@@ -1,6 +1,5 @@
 use chrono::NaiveDateTime;
-use serde::{Serialize, Deserialize};
-
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct DbTag {
@@ -9,8 +8,6 @@ pub struct DbTag {
     pub created_at: NaiveDateTime,
     pub updated_at: Option<NaiveDateTime>,
 }
-
-
 
 impl From<&String> for DbTag {
     fn from(data: &String) -> Self {

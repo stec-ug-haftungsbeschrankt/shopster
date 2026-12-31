@@ -53,14 +53,25 @@ impl PaymentAttempts {
     }
 
     /// Looks up a payment attempt by its Stripe payment intent id.
-    pub async fn find_by_payment_intent_id(&self, payment_intent_id: &str) -> Result<Option<PaymentAttempt>, ShopsterError> {
-        let attempt = DbPaymentAttempt::find_by_payment_intent_id(&self.tenant, payment_intent_id).await?;
+    pub async fn find_by_payment_intent_id(
+        &self,
+        payment_intent_id: &str,
+    ) -> Result<Option<PaymentAttempt>, ShopsterError> {
+        let attempt =
+            DbPaymentAttempt::find_by_payment_intent_id(&self.tenant, payment_intent_id).await?;
         Ok(attempt.map(PaymentAttempt::from))
     }
 
     /// Records a failed payment attempt. Idempotent: a second call with the same
     /// `payment_intent_id` returns `Ok(None)` without modifying the database.
-    pub async fn insert(&self, payment_intent_id: String, reason: String, basket_id: Option<Uuid>, amount: i64, currency: String) -> Result<Option<PaymentAttempt>, ShopsterError> {
+    pub async fn insert(
+        &self,
+        payment_intent_id: String,
+        reason: String,
+        basket_id: Option<Uuid>,
+        amount: i64,
+        currency: String,
+    ) -> Result<Option<PaymentAttempt>, ShopsterError> {
         let insertable = InsertableDbPaymentAttempt {
             payment_intent_id,
             reason,
@@ -72,7 +83,10 @@ impl PaymentAttempts {
 
         match DbPaymentAttempt::create(&self.tenant, insertable).await {
             Ok(attempt) => Ok(Some(PaymentAttempt::from(attempt))),
-            Err(ShopsterError::DatabaseError(DieselError::DatabaseError(DatabaseErrorKind::UniqueViolation, _))) => Ok(None),
+            Err(ShopsterError::DatabaseError(DieselError::DatabaseError(
+                DatabaseErrorKind::UniqueViolation,
+                _,
+            ))) => Ok(None),
             Err(e) => Err(e),
         }
     }

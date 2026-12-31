@@ -1,19 +1,14 @@
-use chrono::{NaiveDateTime, Utc};
-use serde::{Serialize, Deserialize};
-use diesel::{
-    self,
-    Queryable,
-    Insertable
-};
-use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
-use uuid::Uuid;
 use crate::ShopsterError;
-use crate::schema::*;
 use crate::TenantDb;
+use crate::schema::*;
 use argon2::{Config, ThreadMode, Variant, Version};
+use chrono::{NaiveDateTime, Utc};
+use diesel::prelude::*;
+use diesel::{self, Insertable, Queryable};
+use diesel_async::RunQueryDsl;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
-
+use uuid::Uuid;
 
 /// Full message type used only for customer creation (includes password).
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -34,7 +29,6 @@ pub struct DbProfileMessage {
     pub full_name: String,
 }
 
-
 #[derive(Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable)]
 #[diesel(table_name = customers)]
 pub struct DbCustomer {
@@ -46,10 +40,8 @@ pub struct DbCustomer {
     pub password: String,
     pub full_name: String,
     pub created_at: NaiveDateTime,
-    pub updated_at: Option<NaiveDateTime>
+    pub updated_at: Option<NaiveDateTime>,
 }
-
-
 
 impl From<&DbCustomerMessage> for DbCustomer {
     fn from(customer: &DbCustomerMessage) -> Self {
@@ -78,13 +70,13 @@ impl From<&DbCustomer> for DbCustomerMessage {
     }
 }
 
-
-
-
 impl DbCustomer {
     pub async fn get_all(tenant: &TenantDb) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let customers = customers::table.load(&mut conn).await?;
         Ok(customers)
@@ -92,53 +84,84 @@ impl DbCustomer {
 
     pub async fn find(tenant: &TenantDb, customer_id: Uuid) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let customer = customers::table
             .filter(customers::id.eq(customer_id))
-            .first(&mut conn).await?;
+            .first(&mut conn)
+            .await?;
         Ok(customer)
     }
 
     pub async fn find_by_email(tenant: &TenantDb, email: String) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let customer = customers::table
             .filter(customers::email.eq(email))
-            .first(&mut conn).await?;
+            .first(&mut conn)
+            .await?;
         Ok(customer)
     }
 
-    pub async fn create(tenant: &TenantDb, customer: DbCustomerMessage) -> Result<Self, ShopsterError> {
+    pub async fn create(
+        tenant: &TenantDb,
+        customer: DbCustomerMessage,
+    ) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let mut new_customer = DbCustomer::from(&customer);
         new_customer.hash_password()?;
 
         let db_customer = diesel::insert_into(customers::table)
             .values(new_customer)
-            .get_result(&mut conn).await?;
+            .get_result(&mut conn)
+            .await?;
         Ok(db_customer)
     }
 
-    pub async fn update(tenant: &TenantDb, id: Uuid, profile: DbProfileMessage) -> Result<Self, ShopsterError> {
+    pub async fn update(
+        tenant: &TenantDb,
+        id: Uuid,
+        profile: DbProfileMessage,
+    ) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let customer = diesel::update(customers::table)
             .filter(customers::id.eq(id))
             .set(profile)
-            .get_result(&mut conn).await?;
+            .get_result(&mut conn)
+            .await?;
         Ok(customer)
     }
 
     /// Updates only the hashed password and algorithm columns. Always call
     /// `hash_password()` on the customer before invoking this.
-    pub async fn update_password(tenant: &TenantDb, id: Uuid, password: &str, algorithm: &str) -> Result<(), ShopsterError> {
+    pub async fn update_password(
+        tenant: &TenantDb,
+        id: Uuid,
+        password: &str,
+        algorithm: &str,
+    ) -> Result<(), ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         diesel::update(customers::table)
             .filter(customers::id.eq(id))
@@ -146,18 +169,21 @@ impl DbCustomer {
                 customers::password.eq(password),
                 customers::algorithm.eq(algorithm),
             ))
-            .execute(&mut conn).await?;
+            .execute(&mut conn)
+            .await?;
         Ok(())
     }
 
     pub async fn delete(tenant: &TenantDb, id: Uuid) -> Result<usize, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let res = diesel::delete(
-            customers::table.filter(customers::id.eq(id))
-            )
-            .execute(&mut conn).await?;
+        let res = diesel::delete(customers::table.filter(customers::id.eq(id)))
+            .execute(&mut conn)
+            .await?;
         Ok(res)
     }
 
@@ -178,43 +204,56 @@ impl DbCustomer {
 
     pub async fn count(tenant: &TenantDb) -> Result<i64, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let count: i64 = customers::table
-            .count()
-            .get_result(&mut conn).await?;
+        let count: i64 = customers::table.count().get_result(&mut conn).await?;
         Ok(count)
     }
 
     pub async fn search(tenant: &TenantDb, search_term: &str) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let like_term = format!("%{}%", search_term);
 
         let customers = customers::table
             .filter(
-                customers::email.like(&like_term)
-                    .or(customers::full_name.like(&like_term))
+                customers::email
+                    .like(&like_term)
+                    .or(customers::full_name.like(&like_term)),
             )
-            .load(&mut conn).await?;
+            .load(&mut conn)
+            .await?;
         Ok(customers)
     }
 
-    pub async fn get_with_pagination(tenant: &TenantDb, page: i64, per_page: i64) -> Result<Vec<Self>, ShopsterError> {
+    pub async fn get_with_pagination(
+        tenant: &TenantDb,
+        page: i64,
+        per_page: i64,
+    ) -> Result<Vec<Self>, ShopsterError> {
         let pool = tenant.pool().await?;
-        let mut conn = pool.get().await.map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+        let mut conn = pool
+            .get()
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let offset = (page - 1) * per_page;
 
         let customers = customers::table
             .offset(offset)
             .limit(per_page)
-            .load(&mut conn).await?;
+            .load(&mut conn)
+            .await?;
         Ok(customers)
     }
 }
-
 
 /// Current password hashing policy: Argon2id, v1.3, 19 MiB, 2 passes, 1 lane
 /// (OWASP Password Storage Cheat Sheet minimum recommendation).
@@ -239,14 +278,19 @@ fn argon2_config() -> Config<'static> {
 /// Hashes `password` with the current policy and a fresh random salt.
 pub(crate) fn hash_password_argon2id(password: &str) -> Result<String, ShopsterError> {
     let salt: [u8; 32] = rand::random();
-    Ok(argon2::hash_encoded(password.as_bytes(), &salt, &argon2_config())?)
+    Ok(argon2::hash_encoded(
+        password.as_bytes(),
+        &salt,
+        &argon2_config(),
+    )?)
 }
 
 /// Compares the parameters encoded in an Argon2 hash (`$argon2id$v=19$m=..,t=..,p=..$salt$hash`)
 /// with the current policy. Unparseable hashes are reported as needing a rehash.
 pub(crate) fn needs_rehash(encoded: &str) -> bool {
     let mut parts = encoded.split('$').skip(1);
-    let (Some(variant), Some(version), Some(params)) = (parts.next(), parts.next(), parts.next()) else {
+    let (Some(variant), Some(version), Some(params)) = (parts.next(), parts.next(), parts.next())
+    else {
         return true;
     };
 
@@ -265,7 +309,9 @@ pub(crate) fn needs_rehash(encoded: &str) -> bool {
     }
 
     match (m, t, p) {
-        (Some(m), Some(t), Some(p)) => m < ARGON2_MEM_COST_KIB || t < ARGON2_TIME_COST || p < ARGON2_LANES,
+        (Some(m), Some(t), Some(p)) => {
+            m < ARGON2_MEM_COST_KIB || t < ARGON2_TIME_COST || p < ARGON2_LANES
+        }
         _ => true,
     }
 }
@@ -274,9 +320,8 @@ pub(crate) fn needs_rehash(encoded: &str) -> bool {
 /// "no such user" and "wrong password" cannot be told apart by response time.
 pub(crate) fn dummy_verify(password: &str) {
     static DUMMY_HASH: OnceLock<String> = OnceLock::new();
-    let hash = DUMMY_HASH.get_or_init(|| {
-        hash_password_argon2id("shopster-dummy-password").unwrap_or_default()
-    });
+    let hash = DUMMY_HASH
+        .get_or_init(|| hash_password_argon2id("shopster-dummy-password").unwrap_or_default());
     let _ = argon2::verify_encoded(hash, password.as_bytes());
 }
 
@@ -287,7 +332,10 @@ mod tests {
     #[test]
     fn new_hashes_are_argon2id_with_policy_parameters() {
         let hash = hash_password_argon2id("correct horse").unwrap();
-        assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{hash}");
+        assert!(
+            hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+            "{hash}"
+        );
         assert!(!needs_rehash(&hash));
         assert!(argon2::verify_encoded(&hash, b"correct horse").unwrap());
         assert!(!argon2::verify_encoded(&hash, b"wrong").unwrap());
@@ -295,7 +343,10 @@ mod tests {
 
     #[test]
     fn hashes_use_unique_salts() {
-        assert_ne!(hash_password_argon2id("same").unwrap(), hash_password_argon2id("same").unwrap());
+        assert_ne!(
+            hash_password_argon2id("same").unwrap(),
+            hash_password_argon2id("same").unwrap()
+        );
     }
 
     #[test]
@@ -309,21 +360,38 @@ mod tests {
 
     #[test]
     fn weaker_argon2id_parameters_need_rehash() {
-        let config = Config { variant: Variant::Argon2id, mem_cost: 4096, time_cost: 2, lanes: 1, ..Config::default() };
+        let config = Config {
+            variant: Variant::Argon2id,
+            mem_cost: 4096,
+            time_cost: 2,
+            lanes: 1,
+            ..Config::default()
+        };
         let weak = argon2::hash_encoded(b"pw", &[1u8; 16], &config).unwrap();
         assert!(needs_rehash(&weak));
     }
 
     #[test]
     fn stronger_parameters_do_not_need_rehash() {
-        let config = Config { variant: Variant::Argon2id, mem_cost: 32 * 1024, time_cost: 3, lanes: 1, ..Config::default() };
+        let config = Config {
+            variant: Variant::Argon2id,
+            mem_cost: 32 * 1024,
+            time_cost: 3,
+            lanes: 1,
+            ..Config::default()
+        };
         let strong = argon2::hash_encoded(b"pw", &[1u8; 16], &config).unwrap();
         assert!(!needs_rehash(&strong));
     }
 
     #[test]
     fn garbage_hashes_need_rehash() {
-        for h in ["", "plaintext", "$argon2id$", "$argon2id$v=19$m=x,t=y,p=z$salt$hash"] {
+        for h in [
+            "",
+            "plaintext",
+            "$argon2id$",
+            "$argon2id$v=19$m=x,t=y,p=z$salt$hash",
+        ] {
             assert!(needs_rehash(h), "{h:?}");
         }
     }

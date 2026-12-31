@@ -25,13 +25,21 @@ struct PoolConnectionString {
 }
 
 /// Rewrites one `key=value` parameter. `None` removes it from the connection string.
-fn rewrite_parameter(parameter: &str, root_cert_path: &mut Option<String>, url_encoded: bool) -> Option<String> {
+fn rewrite_parameter(
+    parameter: &str,
+    root_cert_path: &mut Option<String>,
+    url_encoded: bool,
+) -> Option<String> {
     let Some((key, value)) = parameter.split_once('=') else {
         return Some(parameter.to_string());
     };
     match key {
         "sslrootcert" => {
-            let value = if url_encoded { percent_decode(value) } else { value.trim_matches('\'').to_string() };
+            let value = if url_encoded {
+                percent_decode(value)
+            } else {
+                value.trim_matches('\'').to_string()
+            };
             // `system` is libpq's name for the OS trust store, which is always used.
             if value != "system" {
                 *root_cert_path = Some(value);
@@ -97,7 +105,10 @@ fn prepare(connection_string: &str) -> PoolConnectionString {
             .join(" ")
     };
 
-    PoolConnectionString { connection_string, root_cert_path }
+    PoolConnectionString {
+        connection_string,
+        root_cert_path,
+    }
 }
 
 fn default_client_config(root_cert_path: Option<&str>) -> Result<ClientConfig, ShopsterError> {
@@ -114,7 +125,9 @@ fn default_client_config(root_cert_path: Option<&str>) -> Result<ClientConfig, S
             return Err(error("sslrootcert contains no certificate".to_string()));
         }
         for certificate in certificates {
-            roots.add(certificate).map_err(|e| error(format!("Invalid sslrootcert: {e}")))?;
+            roots
+                .add(certificate)
+                .map_err(|e| error(format!("Invalid sslrootcert: {e}")))?;
         }
     }
 
@@ -126,14 +139,19 @@ fn default_client_config(root_cert_path: Option<&str>) -> Result<ClientConfig, S
         .with_no_client_auth())
 }
 
-async fn establish(connection_string: String, tls: ClientConfig) -> ConnectionResult<AsyncPgConnection> {
+async fn establish(
+    connection_string: String,
+    tls: ClientConfig,
+) -> ConnectionResult<AsyncPgConnection> {
     let config: tokio_postgres::Config = connection_string
         .parse()
         .map_err(|e: tokio_postgres::Error| ConnectionError::InvalidConnectionUrl(e.to_string()))?;
     let (client, connection) = config
         .connect(MakeRustlsConnect::new(tls))
         .await
-        .map_err(|e| ConnectionError::BadConnection(format!("{e}: {:?}", std::error::Error::source(&e))))?;
+        .map_err(|e| {
+            ConnectionError::BadConnection(format!("{e}: {:?}", std::error::Error::source(&e)))
+        })?;
     AsyncPgConnection::try_from_client_and_connection(client, connection).await
 }
 
@@ -150,7 +168,10 @@ pub(crate) fn connection_manager(
 
     let mut config = ManagerConfig::default();
     config.custom_setup = Box::new(move |url| Box::pin(establish(url.to_string(), tls.clone())));
-    Ok(AsyncDieselConnectionManager::new_with_config(prepared.connection_string, config))
+    Ok(AsyncDieselConnectionManager::new_with_config(
+        prepared.connection_string,
+        config,
+    ))
 }
 
 #[cfg(test)]
@@ -164,14 +185,24 @@ mod tests {
             "postgres://u:p@h/shop?sslmode=require&connect_timeout=5",
             "host=db user=u password='a  b' dbname=shop",
         ] {
-            assert_eq!(prepare(input), PoolConnectionString { connection_string: input.to_string(), root_cert_path: None });
+            assert_eq!(
+                prepare(input),
+                PoolConnectionString {
+                    connection_string: input.to_string(),
+                    root_cert_path: None
+                }
+            );
         }
     }
 
     #[test]
     fn maps_verifying_ssl_modes_and_extracts_the_root_certificate() {
-        let prepared = prepare("postgres://h/shop?sslmode=verify-full&sslrootcert=%2Fetc%2Fca%20x.pem");
-        assert_eq!(prepared.connection_string, "postgres://h/shop?sslmode=require");
+        let prepared =
+            prepare("postgres://h/shop?sslmode=verify-full&sslrootcert=%2Fetc%2Fca%20x.pem");
+        assert_eq!(
+            prepared.connection_string,
+            "postgres://h/shop?sslmode=require"
+        );
         assert_eq!(prepared.root_cert_path.as_deref(), Some("/etc/ca x.pem"));
 
         let prepared = prepare("host=db sslmode=verify-ca sslrootcert=/ca.pem");

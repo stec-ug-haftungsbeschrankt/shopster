@@ -1,6 +1,5 @@
 use chrono::NaiveDateTime;
-use serde::{Serialize, Deserialize};
-
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct DbImage {
@@ -9,8 +8,6 @@ pub struct DbImage {
     pub created_at: NaiveDateTime,
     pub updated_at: Option<NaiveDateTime>,
 }
-
-
 
 impl From<&String> for DbImage {
     fn from(data: &String) -> Self {

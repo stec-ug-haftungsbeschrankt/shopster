@@ -8,8 +8,8 @@
 use crate::TenantDb;
 use uuid::Uuid;
 
-use crate::postgresql::dbsettings::DbSetting;
 use crate::ShopsterError;
+use crate::postgresql::dbsettings::DbSetting;
 use crate::secrets;
 use log::warn;
 
@@ -22,7 +22,7 @@ pub struct Setting {
     pub title: String,
     pub datatype: String,
     pub value: String,
-    pub is_secret: bool
+    pub is_secret: bool,
 }
 
 impl std::fmt::Debug for Setting {
@@ -43,17 +43,20 @@ impl From<&DbSetting> for Setting {
             id: db_setting.id,
             title: db_setting.title.clone(),
             datatype: db_setting.datatype.clone(),
-            value: if db_setting.is_secret { String::new() } else { db_setting.value.clone() },
-            is_secret: db_setting.is_secret
+            value: if db_setting.is_secret {
+                String::new()
+            } else {
+                db_setting.value.clone()
+            },
+            is_secret: db_setting.is_secret,
         }
     }
 }
 
 /// Handler for shop settings and configuration.
 pub struct Settings {
-    tenant: TenantDb
+    tenant: TenantDb,
 }
-
 
 impl Settings {
     pub fn new(tenant: TenantDb) -> Self {
@@ -63,7 +66,11 @@ impl Settings {
     /// Returns all non-secret settings. Secret settings are never listed.
     pub async fn get_all(&self) -> Result<Vec<Setting>, ShopsterError> {
         let db_settings = DbSetting::get_all(&self.tenant).await?;
-        Ok(db_settings.iter().filter(|s| !s.is_secret).map(Setting::from).collect())
+        Ok(db_settings
+            .iter()
+            .filter(|s| !s.is_secret)
+            .map(Setting::from)
+            .collect())
     }
 
     pub async fn get_by_title(&self, title: String) -> Result<Setting, ShopsterError> {
@@ -76,13 +83,18 @@ impl Settings {
         Ok(Setting::from(&setting))
     }
 
-    pub async fn insert(&self, title: String, datatype: String, value: String) -> Result<Setting, ShopsterError> {
+    pub async fn insert(
+        &self,
+        title: String,
+        datatype: String,
+        value: String,
+    ) -> Result<Setting, ShopsterError> {
         let setting = DbSetting {
             id: 0,
             title,
             datatype,
             value,
-            is_secret: false
+            is_secret: false,
         };
         let created_setting = DbSetting::create(&self.tenant, setting).await?;
         Ok(Setting::from(&created_setting))
@@ -91,9 +103,10 @@ impl Settings {
     pub async fn update_by_id(&self, id: i32, value: String) -> Result<Setting, ShopsterError> {
         let mut db_setting = DbSetting::find(&self.tenant, id).await?;
         if db_setting.is_secret {
-            return Err(ShopsterError::InvalidOperationError(
-                format!("Setting '{}' is secret: use Settings::set_secret", db_setting.title)
-            ));
+            return Err(ShopsterError::InvalidOperationError(format!(
+                "Setting '{}' is secret: use Settings::set_secret",
+                db_setting.title
+            )));
         }
         db_setting.value = value;
         let updated_setting = DbSetting::update(&self.tenant, id, db_setting).await?;
@@ -120,14 +133,20 @@ impl Settings {
         let key = self.tenant.secret_key()?;
         let db_setting = DbSetting::find_by_title(&self.tenant, title.to_string()).await?;
         if !db_setting.is_secret {
-            return Err(ShopsterError::InvalidOperationError(format!("Setting '{}' is not a secret", title)));
+            return Err(ShopsterError::InvalidOperationError(format!(
+                "Setting '{}' is not a secret",
+                title
+            )));
         }
 
         if db_setting.value.is_empty() {
             return Ok(String::new());
         }
         if !secrets::is_encrypted(&db_setting.value) {
-            warn!("Secret setting '{}' is stored unencrypted; call Settings::encrypt_legacy_secrets", title);
+            warn!(
+                "Secret setting '{}' is stored unencrypted; call Settings::encrypt_legacy_secrets",
+                title
+            );
             return Ok(db_setting.value);
         }
         secrets::decrypt(key, &db_setting.title, &db_setting.value)
@@ -142,7 +161,10 @@ impl Settings {
         match DbSetting::find_by_title(&self.tenant, title.to_string()).await {
             Ok(mut existing) => {
                 if !existing.is_secret {
-                    return Err(ShopsterError::InvalidOperationError(format!("Setting '{}' is not a secret", title)));
+                    return Err(ShopsterError::InvalidOperationError(format!(
+                        "Setting '{}' is not a secret",
+                        title
+                    )));
                 }
                 existing.value = encrypted;
                 let id = existing.id;
@@ -154,7 +176,7 @@ impl Settings {
                     title: title.to_string(),
                     datatype: "String".to_string(),
                     value: encrypted,
-                    is_secret: true
+                    is_secret: true,
                 };
                 DbSetting::create(&self.tenant, setting).await?;
             }
@@ -169,7 +191,10 @@ impl Settings {
         let key = self.tenant.secret_key()?;
         let mut converted = 0;
         for mut db_setting in DbSetting::get_all(&self.tenant).await? {
-            if db_setting.is_secret && !db_setting.value.is_empty() && !secrets::is_encrypted(&db_setting.value) {
+            if db_setting.is_secret
+                && !db_setting.value.is_empty()
+                && !secrets::is_encrypted(&db_setting.value)
+            {
                 db_setting.value = secrets::encrypt(key, &db_setting.title, &db_setting.value)?;
                 let id = db_setting.id;
                 DbSetting::update(&self.tenant, id, db_setting).await?;
