@@ -10,8 +10,8 @@ use stec_shopster::orders::{
 use stec_shopster::products::{Price, Product};
 use stec_shopster::warehouse::WarehouseItem;
 use stec_shopster::{DatabaseSelector, DbOrderStatus, DbPaymentStatus, Shopster};
-use stec_tenet::encryption_modes::EncryptionModes;
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
+use stec_tenet::password_hash_algorithm::PasswordHashAlgorithm;
 use uuid::Uuid;
 
 fn make_order(status: OrderStatus) -> Order {
@@ -99,10 +99,13 @@ fn make_product_with_price(article: &str, gtin: &str, price: i64) -> Product {
 async fn order_insert_and_get_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("order_insert_get".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("order_insert_get".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -129,12 +132,13 @@ async fn order_insert_and_get_test() {
 async fn order_full_lifecycle_transition_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_full_lifecycle".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -165,12 +169,13 @@ async fn order_full_lifecycle_transition_test() {
 async fn order_invalid_transition_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_invalid_transition".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -196,12 +201,13 @@ async fn order_invalid_transition_test() {
 async fn order_inventory_reservation_on_insert_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_inventory_reservation".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -284,12 +290,13 @@ async fn order_inventory_reservation_on_insert_test() {
 async fn order_reservation_released_on_shipping_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_reservation_release".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -382,12 +389,13 @@ async fn order_reservation_released_on_shipping_test() {
 async fn order_create_from_basket_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_from_basket".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -451,12 +459,13 @@ async fn order_create_from_basket_test() {
 async fn order_missing_address_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_missing_address".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -484,12 +493,13 @@ async fn order_missing_address_test() {
 async fn order_get_by_customer_id_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_get_by_customer".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -500,7 +510,7 @@ async fn order_get_by_customer_id_test() {
                     id: Default::default(),
                     email: "customer@test.de".to_string(),
                     email_verified: false,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "password123".to_string(),
                     full_name: "Test Customer".to_string(),
                     created_at: Default::default(),
@@ -538,12 +548,13 @@ async fn order_get_by_customer_id_test() {
 async fn order_remove_releases_reservation_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_remove_reservation".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -774,12 +785,13 @@ fn test_status_numeric_mapping() {
 async fn order_cancel_from_new_releases_reservation_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_cancel_releases".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -870,12 +882,13 @@ async fn order_cancel_from_new_releases_reservation_test() {
 async fn order_cancel_from_each_non_terminal_status_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_cancel_each_status".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -923,12 +936,13 @@ async fn order_cancel_from_each_non_terminal_status_test() {
 async fn order_cancel_terminal_states_rejected_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_cancel_terminal".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -972,12 +986,13 @@ async fn order_cancel_terminal_states_rejected_test() {
 async fn order_payment_status_defaults_to_pending_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_payment_status_default".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -996,12 +1011,13 @@ async fn order_payment_status_defaults_to_pending_test() {
 async fn order_update_payment_status_independent_of_fulfillment_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_update_payment_status".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -1101,12 +1117,13 @@ fn test_payment_status_round_trip_conversion() {
 async fn order_list_filter_by_status_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_list_filter_status".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -1155,12 +1172,13 @@ async fn order_list_filter_by_status_test() {
 async fn order_list_filter_by_payment_status_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_list_filter_payment".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -1210,12 +1228,13 @@ async fn order_list_filter_by_payment_status_test() {
 async fn order_list_pagination_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("order_list_pagination".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);

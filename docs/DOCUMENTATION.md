@@ -212,7 +212,7 @@ Domain Layer (Customers, Products, Orders, etc.)
            ↓
 Database Layer (postgresql/)
            ↓
-External Services (PostgreSQL, Tenet, r2d2)
+External Services (PostgreSQL, Tenet, bb8)
 ```
 
 ### Multi-Tenancy

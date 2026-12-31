@@ -2,10 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.9.0]
+
+### Changed (breaking)
+- Updated to `stec_tenet` 0.5, whose API is asynchronous. `Tenet` is part of Shopster's public API (`DatabaseSelector::new`): create it with `Tenet::try_new_with_key(..).await`.
+- Tenet stores storage connection strings encrypted and needs a key to read them. Without one, accessing a tenant returns `ShopsterError::TenetError(TenetError::EncryptionKeyRequired)`.
+- `Customer::encryption_mode` has the type `stec_tenet::password_hash_algorithm::PasswordHashAlgorithm` (before: `EncryptionModes`). The stored values are unchanged.
+- Shopster's rustls connections use the `aws-lc-rs` provider instead of `ring`, the same as Tenet. A custom `ClientConfig` for `with_tls_config` should use `rustls::crypto::aws_lc_rs::default_provider()`.
 
 ### Changed
-- Updated to Diesel 2.4, diesel-async 0.10 and diesel_migrations 2.4.
+- Updated all dependencies, among them Diesel 2.4, diesel-async 0.10 and diesel_migrations 2.4.
+
+### Upgrading the Tenet database
+Back up the Tenet database first: `stec_tenet` migrates it on connect, older versions cannot use it afterwards, and on the first start with a key it encrypts the existing connection strings. Generate the key with `openssl rand -hex 32` and keep it safe, a lost key cannot be recovered. Read the [Tenet changelog](https://github.com/stec-ug-haftungsbeschrankt/tenet/blob/master/CHANGELOG.md) for the rows that can stop a migration and for the stricter TLS rules.
 
 ## [0.8.0]
 

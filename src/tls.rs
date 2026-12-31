@@ -131,7 +131,7 @@ fn default_client_config(root_cert_path: Option<&str>) -> Result<ClientConfig, S
         }
     }
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| error(e.to_string()))?

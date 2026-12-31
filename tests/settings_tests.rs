@@ -6,13 +6,15 @@
 
 mod common;
 
+use stec_tenet::Tenet;
+
 use diesel::prelude::*;
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use stec_shopster::error::ShopsterError;
 use stec_shopster::secrets::SecretKey;
 use stec_shopster::{DatabaseSelector, Shopster};
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
 use uuid::Uuid;
 
 use crate::common::test_harness;
@@ -46,18 +48,18 @@ fn shopster_with_key(tenet: Tenet) -> Shopster {
     Shopster::new(DatabaseSelector::new(tenet).with_secret_key(key))
 }
 
-fn new_tenant(tenet: &Tenet, name: &str, connection_string: String) -> Uuid {
-    let tenant = tenet.create_tenant(name.to_string()).unwrap();
+async fn new_tenant(tenet: &Tenet, name: &str, connection_string: String) -> Uuid {
+    let tenant = tenet.create_tenant(name.to_string()).await.unwrap();
     let storage = Storage::new_postgresql_database(connection_string, tenant.id);
-    tenant.add_storage(&storage).unwrap();
+    tenant.add_storage(&storage).await.unwrap();
     tenant.id
 }
 
 #[tokio::test]
 async fn get_all_lists_only_non_secret_settings() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
-        let tenant_id = new_tenant(&tenet, "settings_get_all_secrets", shopster_cs);
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_get_all_secrets", shopster_cs).await;
         let shopster = shopster_with_key(tenet);
 
         let settings = shopster
@@ -86,8 +88,8 @@ async fn get_all_lists_only_non_secret_settings() {
 #[tokio::test]
 async fn secret_round_trip_is_encrypted_at_rest() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
-        let tenant_id = new_tenant(&tenet, "settings_secret_round_trip", shopster_cs.clone());
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_secret_round_trip", shopster_cs.clone()).await;
         let shopster = shopster_with_key(tenet);
         let settings = shopster.settings(tenant_id).unwrap();
 
@@ -126,8 +128,8 @@ async fn secret_round_trip_is_encrypted_at_rest() {
 #[tokio::test]
 async fn secret_value_is_redacted_in_regular_getters() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
-        let tenant_id = new_tenant(&tenet, "settings_secret_redacted", shopster_cs);
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_secret_redacted", shopster_cs).await;
         let shopster = shopster_with_key(tenet);
         let settings = shopster.settings(tenant_id).unwrap();
 
@@ -153,12 +155,13 @@ async fn secret_value_is_redacted_in_regular_getters() {
 #[tokio::test]
 async fn update_by_id_refuses_secret_settings() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
+        let tenet = common::tenet(tenet_cs).await;
         let tenant_id = new_tenant(
             &tenet,
             "settings_update_refuses_secret",
             shopster_cs.clone(),
-        );
+        )
+        .await;
         let shopster = shopster_with_key(tenet);
         let settings = shopster.settings(tenant_id).unwrap();
 
@@ -182,8 +185,8 @@ async fn update_by_id_refuses_secret_settings() {
 #[tokio::test]
 async fn secret_api_refuses_non_secret_settings_and_creates_new_secrets() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
-        let tenant_id = new_tenant(&tenet, "settings_secret_scope", shopster_cs);
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_secret_scope", shopster_cs).await;
         let shopster = shopster_with_key(tenet);
         let settings = shopster.settings(tenant_id).unwrap();
 
@@ -218,8 +221,8 @@ async fn secret_api_refuses_non_secret_settings_and_creates_new_secrets() {
 #[tokio::test]
 async fn legacy_plaintext_secrets_can_be_read_and_then_encrypted() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
-        let tenant_id = new_tenant(&tenet, "settings_legacy_secrets", shopster_cs.clone());
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_legacy_secrets", shopster_cs.clone()).await;
         let shopster = shopster_with_key(tenet);
         let settings = shopster.settings(tenant_id).unwrap();
 
@@ -248,8 +251,8 @@ async fn legacy_plaintext_secrets_can_be_read_and_then_encrypted() {
 #[tokio::test]
 async fn a_ciphertext_copied_to_another_setting_does_not_decrypt() {
     test_harness(|tenet_cs, shopster_cs| async move {
-        let tenet = Tenet::new(tenet_cs);
-        let tenant_id = new_tenant(&tenet, "settings_secret_swap", shopster_cs.clone());
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_secret_swap", shopster_cs.clone()).await;
         let shopster = shopster_with_key(tenet);
         let settings = shopster.settings(tenant_id).unwrap();
 

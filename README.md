@@ -26,12 +26,14 @@ The crate is called `stec_shopster` and its API is async.
 
 ```rust,no_run
 use stec_shopster::{DatabaseSelector, Shopster};
-use stec_tenet::Tenet;
+use stec_tenet::{EncryptionKey, Tenet};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tenant management
-    let tenet = Tenet::new("postgres://localhost/tenet_db".to_string());
+    // Tenet encrypts the storage connection strings with this key (64 hex digits).
+    let key = EncryptionKey::from_hex(&std::env::var("TENET_KEY")?)?;
+    let tenet = Tenet::try_new_with_key("postgres://localhost/tenet_db".to_string(), key).await?;
 
     // Create a database selector and add the default database
     let selector = DatabaseSelector::new(tenet);
@@ -55,7 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```rust,no_run
 use stec_shopster::Shopster;
 use stec_shopster::customers::Customer;
-use stec_tenet::encryption_modes::EncryptionModes;
+use stec_tenet::password_hash_algorithm::PasswordHashAlgorithm;
 use uuid::Uuid;
 
 async fn customer_example(shopster: &Shopster, tenant_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
@@ -66,7 +68,7 @@ async fn customer_example(shopster: &Shopster, tenant_id: Uuid) -> Result<(), Bo
         id: Uuid::new_v4(),
         email: "user@example.com".to_string(),
         email_verified: false,
-        encryption_mode: EncryptionModes::Argon2,
+        encryption_mode: PasswordHashAlgorithm::Argon2,
         password: "secure_password".to_string(),
         full_name: "John Doe".to_string(),
         created_at: chrono::Utc::now().naive_utc(),
@@ -247,7 +249,7 @@ See `docs/ARCHITECTURE.md` for detailed architecture documentation.
 
 - Rust 1.95 or newer
 - Docker (for running tests)
-- PostgreSQL 12+
+- PostgreSQL 13+
 
 ## Installation
 
@@ -255,7 +257,8 @@ Add Shopster to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-stec_shopster = "0.8"
+stec_shopster = "0.9"
+stec_tenet = "0.5"
 ```
 
 ## Configuration
@@ -265,8 +268,21 @@ Create a `.env` file in the project root:
 ```text
 DATABASE_URL=postgres://user:password@localhost/shopster_db
 TENET_DATABASE_URL=postgres://user:password@localhost/tenet_db
+TENET_KEY=<64 hex digits, openssl rand -hex 32>
 RUST_LOG=info
 ```
+
+### Tenet
+
+Tenant metadata comes from [`stec_tenet`](https://crates.io/crates/stec_tenet) 0.5, which needs a
+database of its own. It stores the tenant connection strings encrypted, so build it with
+`Tenet::try_new_with_key` (or `Tenet::builder(..).encryption_key(..)`). Without the key, accessing
+a tenant fails with `ShopsterError::TenetError`. Keep the key in a secret manager: a lost key
+cannot be recovered. It is not the same key as the one for secret settings below.
+
+Tenet connects with TLS rules of its own: whenever TLS is used it verifies the server
+certificate, and it reads neither `sslrootcert` nor the `PG*` environment variables. For a
+private certificate authority pass a configuration to `TenetBuilder::tls_config`.
 
 ### Secrets and security
 
@@ -432,7 +448,7 @@ Rust version, tests and `cargo audit` on pushes and pull requests.
 in `Cargo.toml`, and `CHANGELOG.md` needs a matching section:
 
 ```bash
-git tag v0.8.0 && git push origin v0.8.0
+git tag v0.9.0 && git push origin v0.9.0
 ```
 
 ## Contributing

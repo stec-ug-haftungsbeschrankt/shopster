@@ -12,7 +12,7 @@ use crate::validation::{invalid, is_valid_email, normalize_email, validate_passw
 use chrono::{NaiveDateTime, Utc};
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
 use log::warn;
-use stec_tenet::encryption_modes::EncryptionModes;
+use stec_tenet::password_hash_algorithm::PasswordHashAlgorithm;
 use uuid::Uuid;
 
 /// A customer in the shop system.
@@ -21,7 +21,7 @@ pub struct Customer {
     pub id: Uuid,
     pub email: String,
     pub email_verified: bool,
-    pub encryption_mode: EncryptionModes,
+    pub encryption_mode: PasswordHashAlgorithm,
     pub password: String,
     pub full_name: String,
     pub created_at: NaiveDateTime,
@@ -44,12 +44,14 @@ impl TryFrom<&DbCustomer> for Customer {
             id: db_customer.id,
             email: db_customer.email.clone(),
             email_verified: db_customer.email_verified,
-            encryption_mode: EncryptionModes::from_str(&db_customer.algorithm).map_err(|_| {
-                ShopsterError::InvalidOperationError(format!(
-                    "Invalid encryption mode: {}",
-                    db_customer.algorithm
-                ))
-            })?,
+            encryption_mode: PasswordHashAlgorithm::from_str(&db_customer.algorithm).map_err(
+                |_| {
+                    ShopsterError::InvalidOperationError(format!(
+                        "Invalid encryption mode: {}",
+                        db_customer.algorithm
+                    ))
+                },
+            )?,
             password: db_customer.password.clone(),
             full_name: db_customer.full_name.clone(),
             created_at: db_customer.created_at,

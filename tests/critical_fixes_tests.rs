@@ -8,18 +8,20 @@ use stec_shopster::orders::{Order, OrderItemPrice, OrderItemSnapshot, OrderStatu
 use stec_shopster::products::{Price, Product};
 use stec_shopster::warehouse::WarehouseItem;
 use stec_shopster::{DatabaseSelector, Shopster};
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
 use uuid::Uuid;
 
 use crate::common::test_harness;
 
 async fn shop(tenet_url: String, shop_url: String) -> (Shopster, Uuid) {
-    let tenet = Tenet::new(tenet_url);
+    let tenet = common::tenet(tenet_url).await;
     let tenant = tenet
         .create_tenant(format!("critical_{}", Uuid::new_v4().simple()))
+        .await
         .unwrap();
     tenant
         .add_storage(&Storage::new_postgresql_database(shop_url, tenant.id))
+        .await
         .unwrap();
     (Shopster::new(DatabaseSelector::new(tenet)), tenant.id)
 }

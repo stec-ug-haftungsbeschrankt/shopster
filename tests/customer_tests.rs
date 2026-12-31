@@ -2,8 +2,8 @@ mod common;
 
 use stec_shopster::customers::{Customer, CustomerProfile};
 use stec_shopster::{DatabaseSelector, Shopster};
-use stec_tenet::encryption_modes::EncryptionModes;
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
+use stec_tenet::password_hash_algorithm::PasswordHashAlgorithm;
 use uuid::Uuid;
 
 use crate::common::{test_harness, test_harness_two_tenants};
@@ -12,11 +12,14 @@ use crate::common::{test_harness, test_harness_two_tenants};
 async fn customer_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
-            let tenant = tenet.create_tenant("basket_test".to_string()).unwrap();
+            let tenant = tenet
+                .create_tenant("basket_test".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -26,7 +29,7 @@ async fn customer_test() {
                 id: Default::default(),
                 email: "test@stecug.de".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "1234567890".to_string(),
                 full_name: "Dummy Testuser".to_string(),
                 created_at: Default::default(),
@@ -79,13 +82,14 @@ async fn customer_test() {
 async fn find_customer_by_email_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("find_by_email_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -97,7 +101,7 @@ async fn find_customer_by_email_test() {
                 id: Default::default(),
                 email: test_email.clone(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "SecurePassword123".to_string(),
                 full_name: "Find Test User".to_string(),
                 created_at: Default::default(),
@@ -122,13 +126,14 @@ async fn find_customer_by_email_test() {
 async fn verify_password_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("verify_password_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -140,7 +145,7 @@ async fn verify_password_test() {
                 id: Default::default(),
                 email: "password_test@example.com".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: test_password.to_string(),
                 full_name: "Password Test User".to_string(),
                 created_at: Default::default(),
@@ -171,13 +176,14 @@ async fn verify_password_test() {
 async fn verify_email_password_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("verify_email_password_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -190,7 +196,7 @@ async fn verify_email_password_test() {
                 id: Default::default(),
                 email: test_email.to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: test_password.to_string(),
                 full_name: "Email Password Test User".to_string(),
                 created_at: Default::default(),
@@ -226,13 +232,14 @@ async fn verify_email_password_test() {
 async fn change_password_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("change_password_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -245,7 +252,7 @@ async fn change_password_test() {
                 id: Default::default(),
                 email: "change_password@example.com".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: old_password.to_string(),
                 full_name: "Change Password Test User".to_string(),
                 created_at: Default::default(),
@@ -297,13 +304,14 @@ async fn change_password_test() {
 async fn reset_password_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("reset_password_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -317,7 +325,7 @@ async fn reset_password_test() {
                 id: Default::default(),
                 email: test_email.to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: old_password.to_string(),
                 full_name: "Reset Password Test User".to_string(),
                 created_at: Default::default(),
@@ -365,13 +373,14 @@ async fn reset_password_test() {
 async fn request_password_reset_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("request_reset_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -383,7 +392,7 @@ async fn request_password_reset_test() {
                 id: Default::default(),
                 email: test_email.to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "RequestResetPassword".to_string(),
                 full_name: "Request Reset Test User".to_string(),
                 created_at: Default::default(),
@@ -413,13 +422,14 @@ async fn request_password_reset_test() {
 async fn verify_email_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("verify_email_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -430,7 +440,7 @@ async fn verify_email_test() {
                 id: Default::default(),
                 email: "verify_email@example.com".to_string(),
                 email_verified: false,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "VerifyEmailPassword".to_string(),
                 full_name: "Verify Email Test User".to_string(),
                 created_at: Default::default(),
@@ -456,13 +466,14 @@ async fn verify_email_test() {
 async fn count_customers_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("count_customers_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -477,7 +488,7 @@ async fn count_customers_test() {
                     id: Default::default(),
                     email: format!("count_test{}@example.com", i),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: format!("CountTestPassword{}", i),
                     full_name: format!("Count Test User {}", i),
                     created_at: Default::default(),
@@ -508,13 +519,14 @@ async fn count_customers_test() {
 async fn search_customers_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("search_customers_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -526,7 +538,7 @@ async fn search_customers_test() {
                     id: Default::default(),
                     email: "john.doe@example.com".to_string(),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "JohnPassword".to_string(),
                     full_name: "John Doe".to_string(),
                     created_at: Default::default(),
@@ -536,7 +548,7 @@ async fn search_customers_test() {
                     id: Default::default(),
                     email: "jane.smith@example.com".to_string(),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "JanePassword".to_string(),
                     full_name: "Jane Smith".to_string(),
                     created_at: Default::default(),
@@ -546,7 +558,7 @@ async fn search_customers_test() {
                     id: Default::default(),
                     email: "robert.jahnson@example.com".to_string(),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "RobertPassword".to_string(),
                     full_name: "Robert Jahnson".to_string(),
                     created_at: Default::default(),
@@ -585,11 +597,14 @@ async fn search_customers_test() {
 async fn pagination_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
-            let tenant = tenet.create_tenant("pagination_test".to_string()).unwrap();
+            let tenant = tenet
+                .create_tenant("pagination_test".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -601,7 +616,7 @@ async fn pagination_test() {
                     id: Default::default(),
                     email: format!("page_test{}@example.com", i),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: format!("PageTestPassword{}", i),
                     full_name: format!("Page Test User {}", i),
                     created_at: Default::default(),
@@ -635,11 +650,11 @@ async fn pagination_test() {
 async fn error_handling_tests() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
-            let tenant = tenet.create_tenant("error_test".to_string()).unwrap();
+            let tenant = tenet.create_tenant("error_test".to_string()).await.unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -659,7 +674,7 @@ async fn error_handling_tests() {
                 id: Default::default(),
                 email: "error_test@example.com".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "ErrorTestPassword".to_string(),
                 full_name: "Error Test User".to_string(),
                 created_at: Default::default(),
@@ -672,7 +687,7 @@ async fn error_handling_tests() {
                 id: Default::default(),
                 email: "error_test@example.com".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "AnotherPassword".to_string(),
                 full_name: "Duplicate User".to_string(),
                 created_at: Default::default(),
@@ -697,13 +712,14 @@ async fn error_handling_tests() {
 async fn unique_email_constraint_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("unique_email_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -715,7 +731,7 @@ async fn unique_email_constraint_test() {
                 id: Default::default(),
                 email: test_email.to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "UniquePassword".to_string(),
                 full_name: "Unique Test User".to_string(),
                 created_at: Default::default(),
@@ -728,7 +744,7 @@ async fn unique_email_constraint_test() {
                 id: Default::default(),
                 email: test_email.to_string(),
                 email_verified: false,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "DifferentPassword".to_string(),
                 full_name: "Another Test User".to_string(),
                 created_at: Default::default(),
@@ -748,13 +764,14 @@ async fn unique_email_constraint_test() {
 async fn update_customer_properties_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("update_properties_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -765,7 +782,7 @@ async fn update_customer_properties_test() {
                 id: Default::default(),
                 email: "update_test@example.com".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: "UpdatePassword".to_string(),
                 full_name: "Update Test User".to_string(),
                 created_at: Default::default(),
@@ -805,13 +822,14 @@ async fn update_customer_properties_test() {
 async fn password_hashing_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("password_hash_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -823,7 +841,7 @@ async fn password_hashing_test() {
                 id: Default::default(),
                 email: "hash_test@example.com".to_string(),
                 email_verified: true,
-                encryption_mode: EncryptionModes::Argon2,
+                encryption_mode: PasswordHashAlgorithm::Argon2,
                 password: plain_password.to_string(),
                 full_name: "Hash Test User".to_string(),
                 created_at: Default::default(),
@@ -851,13 +869,14 @@ async fn password_hashing_test() {
 async fn get_all_empty_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("empty_get_all_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -875,13 +894,14 @@ async fn get_all_empty_test() {
 async fn search_pagination_integration_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
 
             let tenant = tenet
                 .create_tenant("search_pagination_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -899,7 +919,7 @@ async fn search_pagination_integration_test() {
                     id: Default::default(),
                     email: format!("user{}@example.com", i),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: format!("Password{}", i),
                     full_name: name,
                     created_at: Default::default(),
@@ -936,16 +956,16 @@ async fn search_pagination_integration_test() {
 #[tokio::test]
 async fn tenant_isolation_test() {
     test_harness_two_tenants(|tenet_connection_string, shopster_connection_string1, shopster_connection_string2| async move {
-        let tenet = Tenet::new(tenet_connection_string);
+        let tenet = common::tenet(tenet_connection_string).await;
 
-        let tenant1 = tenet.create_tenant("tenant1_isolation_test".to_string()).unwrap();
-        let tenant2 = tenet.create_tenant("tenant2_isolation_test".to_string()).unwrap();
+        let tenant1 = tenet.create_tenant("tenant1_isolation_test".to_string()).await.unwrap();
+        let tenant2 = tenet.create_tenant("tenant2_isolation_test".to_string()).await.unwrap();
 
         let storage1 = Storage::new_postgresql_database(shopster_connection_string1.clone(), tenant1.id);
         let storage2 = Storage::new_postgresql_database(shopster_connection_string2.clone(), tenant2.id);
 
-        tenant1.add_storage(&storage1).unwrap();
-        tenant2.add_storage(&storage2).unwrap();
+        tenant1.add_storage(&storage1).await.unwrap();
+        tenant2.add_storage(&storage2).await.unwrap();
 
         let database_selector = DatabaseSelector::new(tenet);
         let shopster = Shopster::new(database_selector);
@@ -957,7 +977,7 @@ async fn tenant_isolation_test() {
             id: Default::default(),
             email: "tenant1@example.com".to_string(),
             email_verified: true,
-            encryption_mode: EncryptionModes::Argon2,
+            encryption_mode: PasswordHashAlgorithm::Argon2,
             password: "Tenant1Password".to_string(),
             full_name: "Tenant 1 User".to_string(),
             created_at: Default::default(),
@@ -969,7 +989,7 @@ async fn tenant_isolation_test() {
             id: Default::default(),
             email: "tenant2@example.com".to_string(),
             email_verified: true,
-            encryption_mode: EncryptionModes::Argon2,
+            encryption_mode: PasswordHashAlgorithm::Argon2,
             password: "Tenant2Password".to_string(),
             full_name: "Tenant 2 User".to_string(),
             created_at: Default::default(),
@@ -995,12 +1015,13 @@ async fn tenant_isolation_test() {
 async fn unknown_email_and_wrong_password_are_indistinguishable() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("auth_indistinguishable_test".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let shopster = Shopster::new(DatabaseSelector::new(tenet));
             let customers = shopster.customers(tenant.id).unwrap();
@@ -1010,7 +1031,7 @@ async fn unknown_email_and_wrong_password_are_indistinguishable() {
                     id: Default::default(),
                     email: "known@example.com".to_string(),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "CorrectPassword1".to_string(),
                     full_name: "Known".to_string(),
                     created_at: Default::default(),
@@ -1051,10 +1072,13 @@ async fn unknown_email_and_wrong_password_are_indistinguishable() {
 async fn new_passwords_are_hashed_with_argon2id() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("argon2id_test".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("argon2id_test".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let shopster = Shopster::new(DatabaseSelector::new(tenet));
             let customers = shopster.customers(tenant.id).unwrap();
@@ -1064,7 +1088,7 @@ async fn new_passwords_are_hashed_with_argon2id() {
                     id: Default::default(),
                     email: "argon2id@example.com".to_string(),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "SomePassword123".to_string(),
                     full_name: "Argon".to_string(),
                     created_at: Default::default(),
@@ -1093,13 +1117,14 @@ async fn legacy_argon2i_hash_is_upgraded_on_successful_login() {
 
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("argon2_rehash_test".to_string())
+                .await
                 .unwrap();
             let storage =
                 Storage::new_postgresql_database(shopster_connection_string.clone(), tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let shopster = Shopster::new(DatabaseSelector::new(tenet));
             let customers = shopster.customers(tenant.id).unwrap();
@@ -1109,7 +1134,7 @@ async fn legacy_argon2i_hash_is_upgraded_on_successful_login() {
                     id: Default::default(),
                     email: "rehash@example.com".to_string(),
                     email_verified: true,
-                    encryption_mode: EncryptionModes::Argon2,
+                    encryption_mode: PasswordHashAlgorithm::Argon2,
                     password: "LegacyPassword1".to_string(),
                     full_name: "Legacy".to_string(),
                     created_at: Default::default(),

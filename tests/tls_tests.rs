@@ -3,7 +3,13 @@
 mod common;
 
 use common::postgres_image;
+use std::sync::Arc;
+
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use stec_shopster::rustls;
+use stec_shopster::rustls::pki_types::CertificateDer;
+use stec_shopster::rustls::pki_types::pem::PemObject;
+use stec_shopster::rustls::{ClientConfig, RootCertStore};
 use stec_shopster::{DatabaseSelector, Shopster};
 use stec_tenet::Tenet;
 use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
@@ -51,16 +57,29 @@ async fn pool_connects_to_a_hostssl_only_server_and_verifies_the_certificate() {
 
     let directory = std::env::temp_dir();
     let ca_path = directory.join(format!("shopster-ca-{}.pem", std::process::id()));
-    std::fs::write(&ca_path, ca_pem).unwrap();
+    std::fs::write(&ca_path, &ca_pem).unwrap();
 
     // Tenet and the shop need separate databases: both own a table called `users`.
     let server = format!("postgres://postgres:postgres@127.0.0.1:{port}");
     let base = format!("{server}/template1");
     let tenet_url = format!("{server}/postgres?sslmode=require");
+    // Tenet verifies the certificate too, and has its own TLS configuration.
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(ca_pem.as_bytes()).unwrap())
+        .unwrap();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tenet_tls = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let shop_with = |url: String| {
-        let tenet_url = tenet_url.clone();
+        let builder = Tenet::builder(tenet_url.clone())
+            .encryption_key(common::tenet_key())
+            .tls_config(tenet_tls.clone());
         async move {
-            let selector = DatabaseSelector::new(Tenet::new(tenet_url));
+            let selector = DatabaseSelector::new(builder.connect().await.unwrap());
             let tenant = selector.add_default(url).await.unwrap();
             (Shopster::new(selector), tenant)
         }

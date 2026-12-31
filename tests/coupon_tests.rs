@@ -3,18 +3,19 @@ mod common;
 use crate::common::test_harness;
 use chrono::{Duration, Utc};
 use stec_shopster::{DatabaseSelector, Shopster};
-use stec_tenet::{Storage, Tenet};
+use stec_tenet::Storage;
 
 #[tokio::test]
 async fn coupon_insert_and_find_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("coupon_insert_find".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -45,10 +46,13 @@ async fn coupon_insert_and_find_test() {
 async fn coupon_get_all_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("coupon_get_all".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("coupon_get_all".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -85,12 +89,13 @@ async fn coupon_get_all_test() {
 async fn coupon_validate_valid_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("coupon_validate_valid".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -124,12 +129,13 @@ async fn coupon_validate_valid_test() {
 async fn coupon_validate_expired_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("coupon_validate_expired".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -162,12 +168,13 @@ async fn coupon_validate_expired_test() {
 async fn coupon_validate_max_uses_reached_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
+            let tenet = common::tenet(tenet_connection_string).await;
             let tenant = tenet
                 .create_tenant("coupon_validate_maxuses".to_string())
+                .await
                 .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -198,10 +205,13 @@ async fn coupon_validate_max_uses_reached_test() {
 async fn coupon_increment_use_count_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("coupon_use_count".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("coupon_use_count".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);
@@ -235,10 +245,13 @@ async fn coupon_increment_use_count_test() {
 async fn coupon_delete_test() {
     test_harness(
         |tenet_connection_string, shopster_connection_string| async move {
-            let tenet = Tenet::new(tenet_connection_string);
-            let tenant = tenet.create_tenant("coupon_delete".to_string()).unwrap();
+            let tenet = common::tenet(tenet_connection_string).await;
+            let tenant = tenet
+                .create_tenant("coupon_delete".to_string())
+                .await
+                .unwrap();
             let storage = Storage::new_postgresql_database(shopster_connection_string, tenant.id);
-            tenant.add_storage(&storage).unwrap();
+            tenant.add_storage(&storage).await.unwrap();
 
             let database_selector = DatabaseSelector::new(tenet);
             let shopster = Shopster::new(database_selector);

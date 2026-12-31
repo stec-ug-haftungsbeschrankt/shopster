@@ -11,7 +11,7 @@ Be respectful and constructive. We're building a welcoming community.
 ### Prerequisites
 
 - Rust 1.95+ (install from https://rustup.rs/)
-- PostgreSQL 12+
+- PostgreSQL 13+
 - Docker (for running tests)
 - `cargo-nextest` 0.9.98+ for testing (install with `cargo install cargo-nextest --locked`)
 

@@ -3,6 +3,7 @@
 
 use diesel::prelude::*;
 use diesel::sql_query;
+use stec_tenet::{EncryptionKey, Tenet};
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::core::Mount;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
@@ -70,6 +71,18 @@ impl Server {
             Uuid::new_v4().simple()
         )
     }
+}
+
+/// The key all tests use, so that several `Tenet` instances on one database can read
+/// each other's connection strings.
+pub fn tenet_key() -> EncryptionKey {
+    EncryptionKey::new([7; 32])
+}
+
+pub async fn tenet(connection_string: String) -> Tenet {
+    Tenet::try_new_with_key(connection_string, tenet_key())
+        .await
+        .expect("Unable to initialize Tenet")
 }
 
 pub async fn test_harness<F, Fut>(test_code: F)
