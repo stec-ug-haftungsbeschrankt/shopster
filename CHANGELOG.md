@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.10.1]
+
+### Fixed
+- `Settings::insert` and `Settings::set_secret` stored every new setting with the id 0, so only one setting could be added to a shop and every further one failed with a unique violation.
+
 ## [0.10.0]
 
 ### Changed (breaking)

@@ -249,6 +249,36 @@ async fn legacy_plaintext_secrets_can_be_read_and_then_encrypted() {
 }
 
 #[tokio::test]
+async fn several_settings_can_be_added() {
+    test_harness(|tenet_cs, shopster_cs| async move {
+        let tenet = common::tenet(tenet_cs).await;
+        let tenant_id = new_tenant(&tenet, "settings_several", shopster_cs).await;
+        let settings = shopster_with_key(tenet).settings(tenant_id).unwrap();
+
+        let first = settings
+            .insert("first".into(), "String".into(), "1".into())
+            .await
+            .unwrap();
+        let second = settings
+            .insert("second".into(), "String".into(), "2".into())
+            .await
+            .unwrap();
+        assert_ne!(first.id, second.id);
+
+        // Secrets which have to be created again take the same way.
+        for title in ["stripe_webhook_secret", "sendgrid_api_key"] {
+            assert!(settings.delete_by_title(title.to_string()).await.unwrap());
+            settings.set_secret(title, "value").await.unwrap();
+        }
+        settings
+            .insert("third".into(), "String".into(), "3".into())
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_ciphertext_copied_to_another_setting_does_not_decrypt() {
     test_harness(|tenet_cs, shopster_cs| async move {
         let tenet = common::tenet(tenet_cs).await;

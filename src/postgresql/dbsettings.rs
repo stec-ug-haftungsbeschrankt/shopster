@@ -6,9 +6,7 @@ use diesel::{self, AsChangeset, Identifiable, Insertable, Queryable, prelude::*}
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 
-#[derive(
-    Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, Insertable, AsChangeset,
-)]
+#[derive(Debug, Serialize, Deserialize, Identifiable, PartialEq, Queryable, AsChangeset)]
 #[diesel(table_name = settings)]
 pub struct DbSetting {
     pub id: i32,
@@ -16,6 +14,27 @@ pub struct DbSetting {
     pub datatype: String,
     pub value: String,
     pub is_secret: bool,
+}
+
+/// A setting without its id, which the database assigns.
+#[derive(Insertable)]
+#[diesel(table_name = settings)]
+struct NewDbSetting {
+    title: String,
+    datatype: String,
+    value: String,
+    is_secret: bool,
+}
+
+impl From<DbSetting> for NewDbSetting {
+    fn from(setting: DbSetting) -> Self {
+        NewDbSetting {
+            title: setting.title,
+            datatype: setting.datatype,
+            value: setting.value,
+            is_secret: setting.is_secret,
+        }
+    }
 }
 
 impl DbSetting {
@@ -58,6 +77,7 @@ impl DbSetting {
         Ok(settings)
     }
 
+    /// Stores the setting under a new id; `setting.id` is ignored.
     pub async fn create(tenant: &TenantDb, setting: DbSetting) -> Result<Self, ShopsterError> {
         let pool = tenant.pool().await?;
         let mut conn = pool
@@ -66,7 +86,7 @@ impl DbSetting {
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
         let db_setting = diesel::insert_into(settings::table)
-            .values(setting)
+            .values(NewDbSetting::from(setting))
             .get_result(&mut conn)
             .await?;
         Ok(db_setting)
