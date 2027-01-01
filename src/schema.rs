@@ -56,6 +56,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    customer_tokens (token_hash) {
+        token_hash -> Text,
+        customer_id -> Uuid,
+        purpose -> Text,
+        expires_at -> Timestamp,
+        used_at -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
     order_items (id) {
         id -> Int8,
         order_id -> Int8,
@@ -173,6 +183,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     basketproducts,
     baskets,
     coupons,
+    customer_tokens,
     customers,
     order_items,
     orders,

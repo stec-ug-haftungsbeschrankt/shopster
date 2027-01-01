@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.10.0]
+
+### Changed (breaking)
+- `Customers::reset_password` takes the token from `request_password_reset` instead of an e-mail address, and `verify_email` takes a token from `request_email_verification` instead of a customer ID. ([#88](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/88))
+- `Customers::request_password_reset` returns `Option<String>`; an unknown address is no longer an error.
+- `Settings::insert` rejects the reserved secret titles (`settings::RESERVED_SECRET_TITLES`). ([#91](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/91))
+- `DatabaseSelector::add_default` creates the database if it is missing.
+
+### Added
+- `Customers::set_password` for administrators and `Customers::request_email_verification`.
+- Table `customer_tokens` (migration); plain rows with a reserved secret title are flagged secret again.
+- `DatabaseSelector::add_default_with_id`, `invalidate`, `cached_tenants`, `with_pool_settings` and `PoolSettings`. ([#105](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/105), [#92](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/92))
+
+### Fixed
+- Looking up an unknown tenant no longer leaves an entry in the pool cache. ([#92](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/92))
+- `CREATE DATABASE` connects to the `postgres` maintenance database, so it no longer needs a database named like the user. ([#105](https://github.com/stec-ug-haftungsbeschrankt/shopster/issues/105))
+- A changed e-mail address or password invalidates pending tokens.
+- The publish workflow no longer fails if the GitHub release already exists.
+
 ### Changed
 - Removed the unused internal modules for tags and images and added tests for payment attempts. No change to the public API.
 

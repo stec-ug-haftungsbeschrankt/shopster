@@ -469,7 +469,7 @@ async fn emails_are_normalized_and_passwords_have_a_minimum_length() {
                 .change_password(created.id, "long enough", "short")
                 .await,
         );
-        assert_invalid(customers.reset_password("a@b.de".to_string(), "").await);
+        assert_invalid(customers.reset_password("token", "").await);
         customers
             .verify_email_password("a@b.de".to_string(), "long enough")
             .await

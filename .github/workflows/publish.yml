@@ -46,4 +46,9 @@ jobs:
           awk -v start="## [${GITHUB_REF_NAME#v}]" '
             index($0, "## [") == 1 { found = index($0, start) == 1; next }
             found' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          # The release may already exist, e.g. if it was created by hand together with the tag.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          fi

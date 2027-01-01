@@ -1,12 +1,13 @@
 use crate::ShopsterError;
 use crate::TenantDb;
+use crate::postgresql::dbcustomertoken::TokenPurpose;
 use crate::schema::*;
 use crate::validation::{clamp_limit, escape_like};
 use argon2::{Config, ThreadMode, Variant, Version};
 use chrono::{NaiveDateTime, Utc};
 use diesel::prelude::*;
 use diesel::{self, Insertable, Queryable};
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -142,15 +143,30 @@ impl DbCustomer {
             .await
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        let customer = diesel::update(customers::table)
-            .filter(customers::id.eq(id))
-            .set((
-                profile,
-                customers::updated_at.eq(Some(Utc::now().naive_utc())),
-            ))
-            .get_result(&mut conn)
-            .await?;
-        Ok(customer)
+        conn.transaction(async |conn| {
+            let previous: String = customers::table
+                .filter(customers::id.eq(id))
+                .select(customers::email)
+                .for_update()
+                .first(conn)
+                .await?;
+            // A token sent to the old address proves nothing about the new one.
+            if previous != profile.email {
+                diesel::delete(customer_tokens::table.filter(customer_tokens::customer_id.eq(id)))
+                    .execute(conn)
+                    .await?;
+            }
+            let customer = diesel::update(customers::table)
+                .filter(customers::id.eq(id))
+                .set((
+                    profile,
+                    customers::updated_at.eq(Some(Utc::now().naive_utc())),
+                ))
+                .get_result(conn)
+                .await?;
+            Ok(customer)
+        })
+        .await
     }
 
     /// Updates only the hashed password and algorithm columns. Always call
@@ -167,15 +183,26 @@ impl DbCustomer {
             .await
             .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
 
-        diesel::update(customers::table)
-            .filter(customers::id.eq(id))
-            .set((
-                customers::password.eq(password),
-                customers::algorithm.eq(algorithm),
-            ))
-            .execute(&mut conn)
+        conn.transaction(async |conn| {
+            diesel::update(customers::table)
+                .filter(customers::id.eq(id))
+                .set((
+                    customers::password.eq(password),
+                    customers::algorithm.eq(algorithm),
+                ))
+                .execute(conn)
+                .await?;
+            // A pending reset link must not undo a password change.
+            diesel::delete(
+                customer_tokens::table
+                    .filter(customer_tokens::customer_id.eq(id))
+                    .filter(customer_tokens::purpose.eq(TokenPurpose::PasswordReset.as_str())),
+            )
+            .execute(conn)
             .await?;
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     pub async fn delete(tenant: &TenantDb, id: Uuid) -> Result<usize, ShopsterError> {

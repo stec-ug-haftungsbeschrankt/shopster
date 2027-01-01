@@ -86,6 +86,7 @@ use log::warn;
 use secrets::SecretKey;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use stec_tenet::{Tenet, TenetError};
 use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
@@ -122,6 +123,32 @@ pub struct DatabaseSelector {
     database_cache: Mutex<HashMap<Uuid, PoolCell>>,
     secret_key: Option<SecretKey>,
     tls_config: Option<rustls::ClientConfig>,
+    pool_settings: PoolSettings,
+}
+
+/// Limits of the connection pool that is created for every tenant.
+///
+/// The defaults are the ones of bb8: at most 10 connections per tenant, idle connections
+/// are closed after 10 minutes and waiting for a connection fails after 30 seconds.
+/// Keep `tenants * max_size` below the `max_connections` of the PostgreSQL server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolSettings {
+    /// Highest number of connections of one tenant; must not be zero.
+    pub max_size: u32,
+    /// Idle connections are closed after this time; `None` keeps them.
+    pub idle_timeout: Option<Duration>,
+    /// How long to wait for a connection; must not be zero.
+    pub connection_timeout: Duration,
+}
+
+impl Default for PoolSettings {
+    fn default() -> Self {
+        PoolSettings {
+            max_size: 10,
+            idle_timeout: Some(Duration::from_secs(600)),
+            connection_timeout: Duration::from_secs(30),
+        }
+    }
 }
 
 impl DatabaseSelector {
@@ -132,7 +159,14 @@ impl DatabaseSelector {
             database_cache: Mutex::new(HashMap::new()),
             secret_key: None,
             tls_config: None,
+            pool_settings: PoolSettings::default(),
         }
+    }
+
+    /// Sets the limits of the per-tenant connection pools, see [`PoolSettings`].
+    pub fn with_pool_settings(mut self, settings: PoolSettings) -> Self {
+        self.pool_settings = settings;
+        self
     }
 
     /// Sets the key used to encrypt secret settings (see [`secrets`]). Without a key,
@@ -153,39 +187,59 @@ impl DatabaseSelector {
         self
     }
 
-    /// Registers and initializes the default database.
+    /// Registers and initializes the default database under a new, random tenant ID.
     ///
-    /// Runs migrations synchronously on a temporary connection, then builds
-    /// the async connection pool. Returns the generated tenant ID.
+    /// The ID is not stored anywhere: a host that keeps references to it, or restarts,
+    /// should use [`add_default_with_id`](Self::add_default_with_id) instead.
     pub async fn add_default(&self, connection_string: String) -> Result<Uuid, ShopsterError> {
+        let tenant_id = Uuid::new_v4();
+        self.add_default_with_id(tenant_id, connection_string)
+            .await?;
+        Ok(tenant_id)
+    }
+
+    /// Registers and initializes the default database under the given tenant ID.
+    ///
+    /// Creates the database if it is missing, runs the migrations and caches the pool.
+    /// The entry is not backed by Tenet: after [`invalidate`](Self::invalidate) it has to
+    /// be registered again.
+    pub async fn add_default_with_id(
+        &self,
+        tenant_id: Uuid,
+        connection_string: String,
+    ) -> Result<(), ShopsterError> {
         info!("Initializing default Database");
 
-        {
-            let mut sync_conn = PgConnection::establish(&connection_string)
-                .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-            sync_conn
-                .run_pending_migrations(MIGRATIONS)
-                .map_err(|e| ShopsterError::DatabaseMigrationError(e.to_string()))?;
-        }
-
-        let manager = tls::connection_manager(&connection_string, self.tls_config.as_ref())?;
-        let pool = Pool::builder()
-            .build(manager)
-            .await
-            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-
-        let tenant_id = Uuid::new_v4();
-        let cell = Arc::new(OnceCell::new());
-        let _ = cell.set(pool);
+        let pool = self.initialize_database(&connection_string).await?;
+        let cell = Arc::new(OnceCell::new_with(Some(pool)));
         self.database_cache.lock().await.insert(tenant_id, cell);
 
-        Ok(tenant_id)
+        Ok(())
+    }
+
+    /// Forgets the cached pool of a tenant, so that the next access reads the tenant and
+    /// its storage from Tenet again. Call this after deleting a tenant or moving its
+    /// database. Returns `false` if nothing was cached.
+    ///
+    /// Handlers that are running keep their connection until they are done.
+    pub async fn invalidate(&self, tenant_id: Uuid) -> bool {
+        self.database_cache
+            .lock()
+            .await
+            .remove(&tenant_id)
+            .is_some()
+    }
+
+    /// Number of tenants that currently have an entry in the pool cache.
+    pub async fn cached_tenants(&self) -> usize {
+        self.database_cache.lock().await.len()
     }
 
     /// Retrieves or creates a connection pool for the given tenant.
     ///
     /// Caches pools per tenant. On first access: fetches tenant metadata,
     /// creates the database if missing, runs migrations, and caches the pool.
+    /// A failed initialization leaves nothing in the cache.
     pub async fn get_storage_for_tenant(&self, tenant_id: Uuid) -> Result<DbPool, ShopsterError> {
         let cell = {
             let mut cache = self.database_cache.lock().await;
@@ -195,7 +249,7 @@ impl DatabaseSelector {
                 .clone()
         };
 
-        let pool = cell
+        let result = cell
             .get_or_try_init(|| async {
                 info!("Initializing Database");
 
@@ -209,56 +263,75 @@ impl DatabaseSelector {
                         })?;
                 let storages = tenant.get_storages().await?;
 
-                if storages.is_empty() {
-                    return Err(ShopsterError::TenantStorageNotFound);
-                }
-
-                let storage = &storages[0];
-                let connection_string = match storage.connection_string.clone() {
-                    Some(cs) => cs,
-                    None => return Err(ShopsterError::TenantStorageNotFound),
-                };
+                let connection_string = storages
+                    .first()
+                    .and_then(|storage| storage.connection_string.clone())
+                    .ok_or(ShopsterError::TenantStorageNotFound)?;
 
                 info!(
                     "Tenant database: {}",
                     redact_connection_string(&connection_string)
                 );
 
-                if !DatabaseHelper::is_database_exists(&connection_string)? {
-                    info!("Database does not exist, creating it...");
-                    if let Err(e) = DatabaseHelper::create_database(&connection_string) {
-                        // Another instance may have created it in the meantime; anything
-                        // else (permissions, bad URL, ...) is a hard failure.
-                        if !DatabaseHelper::is_database_exists(&connection_string).unwrap_or(false)
-                        {
-                            return Err(e);
-                        }
-                        warn!("Database was created concurrently: {:?}", e);
-                    }
-                }
-
-                {
-                    let mut sync_conn = PgConnection::establish(&connection_string)
-                        .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
-                    // A failed migration must not produce a cached pool for a half-migrated
-                    // schema. Returning the error leaves the cell uninitialised, so the next
-                    // call retries from scratch.
-                    sync_conn
-                        .run_pending_migrations(MIGRATIONS)
-                        .map_err(|e| ShopsterError::DatabaseMigrationError(e.to_string()))?;
-                    info!("Shopster Database migrations successfully executed.");
-                }
-
-                let manager =
-                    tls::connection_manager(&connection_string, self.tls_config.as_ref())?;
-                Pool::builder()
-                    .build(manager)
-                    .await
-                    .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))
+                self.initialize_database(&connection_string).await
             })
-            .await?;
+            .await
+            .cloned();
 
-        Ok(pool.clone())
+        if result.is_err() {
+            let mut cache = self.database_cache.lock().await;
+            // Only drop our own, still empty entry: another call may have replaced or
+            // initialized it in the meantime.
+            if cache
+                .get(&tenant_id)
+                .is_some_and(|cached| Arc::ptr_eq(cached, &cell) && !cached.initialized())
+            {
+                cache.remove(&tenant_id);
+            }
+        }
+
+        result
+    }
+
+    /// Creates the database if missing, migrates it and builds its connection pool.
+    async fn initialize_database(&self, connection_string: &str) -> Result<DbPool, ShopsterError> {
+        if !DatabaseHelper::is_database_exists(connection_string)? {
+            info!("Database does not exist, creating it...");
+            if let Err(e) = DatabaseHelper::create_database(connection_string) {
+                // Another instance may have created it in the meantime; anything
+                // else (permissions, bad URL, ...) is a hard failure.
+                if !DatabaseHelper::is_database_exists(connection_string).unwrap_or(false) {
+                    return Err(e);
+                }
+                warn!("Database was created concurrently: {:?}", e);
+            }
+        }
+
+        {
+            let mut sync_conn = PgConnection::establish(connection_string)
+                .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))?;
+            // A failed migration must not produce a cached pool for a half-migrated
+            // schema. The next call retries from scratch.
+            sync_conn
+                .run_pending_migrations(MIGRATIONS)
+                .map_err(|e| ShopsterError::DatabaseMigrationError(e.to_string()))?;
+            info!("Shopster Database migrations successfully executed.");
+        }
+
+        let settings = self.pool_settings;
+        if settings.max_size == 0 || settings.connection_timeout.is_zero() {
+            return Err(ShopsterError::InvalidOperationError(
+                "Pool size and connection timeout must not be zero".to_string(),
+            ));
+        }
+        let manager = tls::connection_manager(connection_string, self.tls_config.as_ref())?;
+        Pool::builder()
+            .max_size(settings.max_size)
+            .idle_timeout(settings.idle_timeout)
+            .connection_timeout(settings.connection_timeout)
+            .build(manager)
+            .await
+            .map_err(|e| ShopsterError::DatabaseConnectionError(e.to_string()))
     }
 }
 

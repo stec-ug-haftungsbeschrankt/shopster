@@ -6,6 +6,18 @@ Database Layer for shop system with tenant support.
 
 Shopster is a Rust-based database abstraction layer designed for e-commerce systems with multi-tenant support. It provides a clean, type-safe API for managing customers, products, orders, baskets, and shop settings using PostgreSQL as the backend database.
 
+## Account tokens
+
+Password reset and e-mail verification use one-time tokens. Shopster stores only their hash; the host sends the token by e-mail.
+
+- `request_password_reset(email)` returns `Some(token)`, or `None` for an unknown address. Answer the user the same way in both cases. `reset_password(token, new_password)` works once, within one hour.
+- `request_email_verification(id)` and `verify_email(token)`: valid for 48 hours and only for the current address.
+- `set_password(id, new_password)` needs no token and is meant for administrators.
+
+## Connection pools
+
+`DatabaseSelector::with_pool_settings` limits the pool of each tenant. Call `invalidate(tenant_id)` after a tenant was deleted or its database moved. `add_default_with_id` registers a default database under an ID that stays the same across restarts.
+
 ## Features
 
 - **Multi-tenant Support**: Built-in tenant isolation for managing multiple shops

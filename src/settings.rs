@@ -12,6 +12,14 @@ use crate::postgresql::dbsettings::DbSetting;
 use crate::secrets;
 use log::warn;
 
+/// Titles that always hold a secret. [`Settings::insert`] rejects them, so that they can
+/// only be written through [`Settings::set_secret`].
+pub const RESERVED_SECRET_TITLES: [&str; 3] = [
+    "stripe_secret_api_key",
+    "stripe_webhook_secret",
+    "sendgrid_api_key",
+];
+
 /// A single shop setting.
 ///
 /// For secret settings (`is_secret == true`) `value` is always empty; see the module docs.
@@ -82,12 +90,21 @@ impl Settings {
         Ok(Setting::from(&setting))
     }
 
+    /// Creates a plain setting. The [`RESERVED_SECRET_TITLES`] are rejected.
     pub async fn insert(
         &self,
         title: String,
         datatype: String,
         value: String,
     ) -> Result<Setting, ShopsterError> {
+        if RESERVED_SECRET_TITLES
+            .iter()
+            .any(|reserved| reserved.eq_ignore_ascii_case(title.trim()))
+        {
+            return Err(ShopsterError::InvalidOperationError(format!(
+                "Setting '{title}' is secret: use Settings::set_secret"
+            )));
+        }
         let setting = DbSetting {
             id: 0,
             title,
