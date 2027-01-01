@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Tests
+- Product lookups, changes, sorting and uniqueness, foreign basket positions and basket expiry.
+
 ## [0.10.1]
 
 ### Fixed
